@@ -2,6 +2,7 @@
  * Buffer Controller MSE
 */
 
+import Demuxer from './demux/demuxer';
 import Event from '../events';
 import {logger} from '../utils/logger';
 import LevelHelper from '../helper/level-helper';
