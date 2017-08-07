@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-// TODO Move to an utils file in eme?
-
 function hashBuffer(buffer) {
   let hash = 0;
   let char;
