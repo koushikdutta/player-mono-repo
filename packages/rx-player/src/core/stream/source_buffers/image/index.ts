@@ -16,12 +16,12 @@
 
 import {
   AbstractSourceBuffer,
-  ICustomSourceBuffer,
 } from "../abstract";
 
+import { IBifThumbnail } from "../../../../parsers/images/bif";
+
 class ImageSourceBuffer
-  extends AbstractSourceBuffer
-  implements ICustomSourceBuffer
+  extends AbstractSourceBuffer<IBifThumbnail[]>
 {
   _append() {
     // TODO: handle live case.
