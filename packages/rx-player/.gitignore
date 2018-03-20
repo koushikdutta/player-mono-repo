@@ -5,6 +5,7 @@ node_modules
 demo/full/bundle.js
 demo/full/lib.js
 demo/standalone/lib.js
+demo/bundle.js
 
 tools/tests/coverage/
 
@@ -12,5 +13,3 @@ dist/*
 !dist/rx-player.js
 !dist/rx-player.min.js
 test-output.xml
-
-demo/bundle.js
