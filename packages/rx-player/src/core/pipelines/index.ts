@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
-import createManifestPipeline from "./create_manifest_pipeline";
+import createManifestPipeline from "./manifest";
 import SegmentPipelinesManager, {
   IPipelineOptions,
-} from "./segment_pipeline_manager";
+  ISegmentPipeline,
+} from "./segment";
 
 export {
   createManifestPipeline,
   IPipelineOptions,
   SegmentPipelinesManager,
+  ISegmentPipeline,
 };
