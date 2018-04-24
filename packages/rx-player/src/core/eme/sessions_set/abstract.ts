@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+// TODO really needed?
 export default abstract class SessionSet<T> {
   protected _entries : T[];
 
@@ -21,9 +22,15 @@ export default abstract class SessionSet<T> {
     this._entries = [];
   }
 
-  find(func : (x : T) => boolean) : T|null {
+  /**
+   * Find the first entry for which the predicate function returns true.
+   * Return null if no entry has been found.
+   * @param {Function} predicate
+   * @returns {Object|null}
+   */
+  find(predicate : (x : T) => boolean) : T|null {
     for (let i = 0; i < this._entries.length; i++) {
-      if (func(this._entries[i])) {
+      if (predicate(this._entries[i])) {
         return this._entries[i];
       }
     }
