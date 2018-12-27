@@ -16,11 +16,13 @@
 
 import StaticRepresentationIndex from "./static";
 import IRepresentationIndex, {
+  IBaseContentInfos,
   ISegment,
 } from "./types";
 
 export default IRepresentationIndex;
 export {
-  StaticRepresentationIndex,
+  IBaseContentInfos,
   ISegment,
+  StaticRepresentationIndex,
 };
