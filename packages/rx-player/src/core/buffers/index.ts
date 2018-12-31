@@ -17,10 +17,9 @@
 import BufferOrchestrator, {
   IBufferOrchestratorClockTick,
 } from "./buffer_orchestrator";
-import { IBufferOrchestratorEvent } from "./types";
+export * from "./types";
 
 export default BufferOrchestrator;
 export {
   IBufferOrchestratorClockTick,
-  IBufferOrchestratorEvent,
 };
