@@ -24,7 +24,7 @@ describe("parseFromDocument", () => {
   it("throws root if not MPD", function() {
     const doc = setDocumentFromString("<foo></foo>");
     expect(function() {
-      parseFromDocument(doc, "");
+      parseFromDocument(doc, { url: "" });
     }).toThrow("document root should be MPD");
   });
 });
