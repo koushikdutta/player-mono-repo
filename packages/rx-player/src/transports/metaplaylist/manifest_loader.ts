@@ -14,20 +14,21 @@
  * limitations under the License.
  */
 
-import { Observable } from "rxjs";
 import request from "../../utils/request";
 import {
   CustomManifestLoader,
-  ILoadedManifest,
   IManifestLoaderObservable,
-  IManifestLoaderObserver,
 } from "../types";
+import callCustomManifestLoader from "../utils/call_custom_manifest_loader";
 
 /**
  * Manifest loader triggered if there was no custom-defined one in the API.
  * @param {string} url
  */
-function regularManifestLoader(url: string) {
+function regularManifestLoader(url? : string) {
+  if (url == null) {
+    throw new Error("Cannot perform HTTP(s) request. URL not known");
+  }
   return request({ url, responseType: "text" });
 }
 
@@ -37,75 +38,13 @@ function regularManifestLoader(url: string) {
  * @returns {Function}
  */
 const manifestPreLoader = (
-  { customManifestLoader } : { customManifestLoader?: CustomManifestLoader }
-) => (url: string) : IManifestLoaderObservable<ILoadedManifest> => {
+  options: { customManifestLoader?: CustomManifestLoader }
+) => (url? : string) : IManifestLoaderObservable => {
+    const { customManifestLoader } = options;
     if (!customManifestLoader) {
       return regularManifestLoader(url);
     }
-
-    const timeAPIsDelta = Date.now() - performance.now();
-    return new Observable((obs: IManifestLoaderObserver<ILoadedManifest>) => {
-      let hasFinished = false;
-      let hasFallbacked = false;
-
-      /**
-       * Callback triggered when the custom manifest loader has a response.
-       * @param {Object}
-       */
-      const resolve = (_args : { data : ILoadedManifest;
-                                 size? : number;
-                                 duration? : number;
-                                 url? : string;
-                                 receivingTime? : number;
-                                 sendingTime? : number; }) =>
-      {
-        if (!hasFallbacked) {
-          hasFinished = true;
-          const receivedTime =
-            _args.receivingTime != null ? _args.receivingTime - timeAPIsDelta :
-                                          undefined;
-          const sendingTime =
-            _args.sendingTime != null ? _args.sendingTime - timeAPIsDelta :
-                                        undefined;
-          obs.next({ type: "data-loaded",
-                     value: { responseData: _args.data,
-                              size: _args.size,
-                              duration: _args.duration,
-                              url: _args.url,
-                              receivedTime, sendingTime } });
-          obs.complete();
-        }
-      };
-
-      /**
-       * Callback triggered when the custom manifest loader fails
-       * @param {*} err - The corresponding error encountered
-       */
-      const reject = (err : unknown) => {
-        if (!hasFallbacked) {
-          hasFinished = true;
-          obs.error(err == null ? {} : err);
-        }
-      };
-
-      /**
-       * Callback triggered when the custom manifest loader wants to fallback to
-       * the "regular" implementation
-       */
-      const fallback = () => {
-        hasFallbacked = true;
-        regularManifestLoader(url).subscribe(obs);
-      };
-
-      const callbacks = { reject, resolve, fallback };
-      const abort = customManifestLoader(url, callbacks);
-
-      return () => {
-        if (!hasFinished && !hasFallbacked && typeof abort === "function") {
-          abort();
-        }
-      };
-    });
-};
+    return callCustomManifestLoader(customManifestLoader, regularManifestLoader, url);
+  };
 
 export default manifestPreLoader;
