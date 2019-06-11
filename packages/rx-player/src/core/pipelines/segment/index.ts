@@ -21,7 +21,7 @@ import {
   ISegmentFetcherWarning,
 } from "./segment_fetcher";
 import SegmentPipelinesManager, {
-  IPipelineOptions,
+  ISegmentPipelineOptions,
 } from "./segment_pipelines_manager";
 
 export default SegmentPipelinesManager;
@@ -29,6 +29,6 @@ export {
   ISegmentFetcherEvent,
   ISegmentFetcherResponseEvent,
   ISegmentFetcherWarning,
-  IPipelineOptions,
+  ISegmentPipelineOptions,
   IPrioritizedSegmentFetcher,
 };
