@@ -19,8 +19,11 @@ import EncryptedMediaError from "./encrypted_media_error";
 import {
   ErrorCodes,
   ErrorTypes,
+  IErrorCode,
+  IErrorType,
   RequestErrorTypes,
 } from "./error_codes";
+import formatError from "./format_error";
 import isKnownError, {
   ICustomError,
 } from "./is_known_error";
@@ -34,6 +37,9 @@ export {
   EncryptedMediaError,
   ErrorCodes,
   ErrorTypes,
+  IErrorCode,
+  IErrorType,
+  formatError,
   ICustomError,
   MediaError as MediaError,
   NetworkError,
