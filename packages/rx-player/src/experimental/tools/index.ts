@@ -15,7 +15,9 @@
  */
 
 import mediaCapabilitiesProber from "./mediaCapabilitiesProber";
+import TextTrackDisplayer from "./TextTrackDisplayer";
 
 export {
-  mediaCapabilitiesProber
+  mediaCapabilitiesProber,
+  TextTrackDisplayer,
 };
