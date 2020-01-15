@@ -15,7 +15,9 @@
  */
 
 import mediaCapabilitiesProber from "./mediaCapabilitiesProber";
+import TextTrackRenderer from "./TextTrackRenderer";
 
 export {
-  mediaCapabilitiesProber
+  mediaCapabilitiesProber,
+  TextTrackRenderer,
 };
