@@ -27,15 +27,14 @@ const { DEFAULT_MAX_MANIFEST_REQUEST_RETRY,
  * @returns {Object}
  */
 export default function parseManifestPipelineOptions(
-  { manifestRetry,
-    offlineRetry,
-    lowLatencyMode }: { manifestRetry? : number;
-                        offlineRetry? : number;
+  { maxRetryRegular,
+    maxRetryOffline,
+    lowLatencyMode }: { maxRetryRegular? : number;
+                        maxRetryOffline? : number;
                         lowLatencyMode : boolean; }
 ) : { baseDelay : number;
-      lowLatencyMode : boolean;
       maxDelay : number;
-      maxRetry : number;
+      maxRetryRegular : number;
       maxRetryOffline : number; } {
   const baseDelay = lowLatencyMode ? INITIAL_BACKOFF_DELAY_BASE.LOW_LATENCY :
                                      INITIAL_BACKOFF_DELAY_BASE.REGULAR;
@@ -44,10 +43,9 @@ export default function parseManifestPipelineOptions(
   return {
     baseDelay,
     maxDelay,
-    maxRetry: manifestRetry != null ? manifestRetry :
-                                      DEFAULT_MAX_MANIFEST_REQUEST_RETRY,
-    maxRetryOffline: offlineRetry != null ? offlineRetry :
-                                            DEFAULT_MAX_PIPELINES_RETRY_ON_ERROR,
-    lowLatencyMode,
+    maxRetryRegular: maxRetryRegular !== undefined ? maxRetryRegular :
+                                                     DEFAULT_MAX_MANIFEST_REQUEST_RETRY,
+    maxRetryOffline: maxRetryOffline !== undefined ? maxRetryOffline :
+                                                     DEFAULT_MAX_PIPELINES_RETRY_ON_ERROR,
   };
 }
