@@ -14,29 +14,19 @@
  * limitations under the License.
  */
 
-import parseS, {
-  IParsedS,
-} from "./S";
-
-export type ITimelineParser = () => IParsedS[];
+export type ITimelineParser = () => HTMLCollection;
 
 /**
  * @param {Element} root
  * @returns {Function}
  */
 export default function createSegmentTimelineParser(root: Element) : ITimelineParser {
-  let result : IParsedS[] | null = null;
-  return function() {
+  let result : HTMLCollection | null = null;
+  return function() : HTMLCollection {
     if (result === null) {
-      const parsedS : IParsedS[] = [];
-      const timelineChildren = root.getElementsByTagName("S");
-      const timelineChildrenLength = timelineChildren.length;
-      for (let i = 0; i < timelineChildrenLength; i++) {
-        const currentElement = timelineChildren[i];
-        const s = parseS(currentElement);
-        parsedS.push(s);
-      }
-      result = parsedS;
+      const elements = root.getElementsByTagName("S");
+      result = elements;
+      return elements;
     }
     return result;
   };
