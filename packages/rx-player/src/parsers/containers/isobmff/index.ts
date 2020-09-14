@@ -40,5 +40,6 @@ export {
   getSegmentsFromSidx,
   ISidxSegment,
   patchPssh,
+  updateBoxLength,
 } from "./utils";
 export { takePSSHOut };
