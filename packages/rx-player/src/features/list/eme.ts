@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import ContentDecryptor from "../../core/eme";
+import ContentDecryptor from "../../core/decrypt";
 import { IFeaturesObject } from "../types";
 
 /**
