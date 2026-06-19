@@ -1,9 +1,11 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import { State } from '../../../src/controller/base-stream-controller';
 import { FragmentTracker } from '../../../src/controller/fragment-tracker';
-import GapController from '../../../src/controller/gap-controller';
+import GapController, {
+  SKIP_BUFFER_RANGE_START,
+} from '../../../src/controller/gap-controller';
 import { ErrorDetails, ErrorTypes } from '../../../src/errors';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
@@ -11,12 +13,13 @@ import {
   BufferHelper,
   type BufferInfo,
 } from '../../../src/utils/buffer-helper';
-import { MockMediaElement, MockMediaSource } from '../../mocks/mock-media';
+import { MockMediaElement, MockMediaSource } from '../utils/mock-media';
 import type { HlsConfig } from '../../../src/config';
 import type StreamController from '../../../src/controller/stream-controller';
 import type { Fragment, MediaFragment } from '../../../src/loader/fragment';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 type GapControllerTestable = Omit<GapController, ''> & {
   fragmentTracker: FragmentTracker;
@@ -442,9 +445,7 @@ describe('GapController', function () {
 
       expect(gapController.moved).to.equal(true);
       expect(gapController.stalled).to.equal(1234);
-      expect(mockMedia.currentTime).to.equal(
-        0.1 + config.skipBufferHolePadding,
-      );
+      expect(mockMedia.currentTime).to.equal(0.1 + SKIP_BUFFER_RANGE_START);
     });
 
     it('should skip any initial gap when not having played yet on second poll', function () {
@@ -452,9 +453,7 @@ describe('GapController', function () {
       mockTimeRangesData = [[0.9, 10]];
       gapController.poll(0, mockMedia.currentTime);
       gapController.poll(0, mockMedia.currentTime);
-      expect(mockMedia.currentTime).to.equal(
-        0.9 + config.skipBufferHolePadding,
-      );
+      expect(mockMedia.currentTime).to.equal(0.9 + SKIP_BUFFER_RANGE_START);
     });
   });
 });

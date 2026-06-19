@@ -1,72 +1,56 @@
+import type { MockInstance } from "vitest";
 import { describe, beforeEach, it, expect, vi } from "vitest";
-import getEmeApiImplementation from "../../../../compat/eme";
-import assert from "../../../../utils/assert";
+import * as compat from "../../../../compat/can_rely_on_request_media_key_system_access";
 import { testKeySystem } from "../../find_key_system";
 
-const mocks = vi.hoisted(() => {
-  return {
-    requestMediaKeySystemAccess: vi.fn(),
-    canRelyOnRequestMediaKeySystemAccess: vi.fn(),
-  };
-});
-
-vi.mock("../../../../compat/can_rely_on_request_media_key_system_access", () => {
-  return {
-    canRelyOnRequestMediaKeySystemAccess: mocks.canRelyOnRequestMediaKeySystemAccess,
-  };
-});
-vi.mock("../../../../compat/eme", () => ({
-  default: () => ({
-    onEncrypted: vi.fn(),
-    requestMediaKeySystemAccess: mocks.requestMediaKeySystemAccess,
-    setMediaKeys: vi.fn(),
-  }),
-  getInitData: vi.fn(),
-  generateKeyRequest: vi.fn(),
-  closeSession: vi.fn(),
-  loadSession: vi.fn(),
-}));
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 describe("find_key_systems - ", () => {
+  let requestMediaKeySystemAccessMock: MockInstance;
+  let canRelyOnEMEMock: MockInstance;
   const keySystem = "com.microsoft.playready.recommendation";
+  const eme = {
+    implementation: "standard",
+    requestMediaKeySystemAccess: (
+      _type: string,
+      _config: MediaKeySystemConfiguration[],
+    ): Promise<any> => Promise.reject(new Error("Unimplemented")),
+    onEncrypted: () => {
+      /* noop */
+    },
+    setMediaKeys: () => Promise.reject(new Error("Unimplemented")),
+  } as const;
+
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
-    mocks.canRelyOnRequestMediaKeySystemAccess.mockReset();
-    mocks.requestMediaKeySystemAccess.mockReset();
+    requestMediaKeySystemAccessMock = vi.spyOn(eme, "requestMediaKeySystemAccess");
+    canRelyOnEMEMock = vi.spyOn(compat, "canRelyOnRequestMediaKeySystemAccess");
   });
 
   it("should resolve if the keySystem is supported", async () => {
     /* mock implementation of requestMediaKeySystemAccess that support the keySystem */
-    mocks.requestMediaKeySystemAccess.mockImplementation(() =>
+    requestMediaKeySystemAccessMock.mockImplementation(() =>
       Promise.resolve({
         createMediaKeys: () => ({
           createSession: () => ({
-            generateRequest: () => {
-              /* noop */
-            },
-            close: () => {
-              return Promise.resolve();
-            },
+            // eslint-disable-next-line @typescript-eslint/no-empty-function
+            generateRequest: () => {},
           }),
         }),
       }),
     );
-    const eme = getEmeApiImplementation("auto");
-    assert(eme !== null);
     await expect(testKeySystem(eme, keySystem, [])).resolves.toBeTruthy();
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
+    expect(requestMediaKeySystemAccessMock).toHaveBeenCalledTimes(1);
   });
 
   it("should reject if the keySystem is not supported", async () => {
     /* mock implementation of requestMediaKeySystemAccess that does not support the keySystem */
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => {
+    requestMediaKeySystemAccessMock.mockImplementation(() => {
       throw new Error();
     });
-    const eme = getEmeApiImplementation("auto");
-    assert(eme !== null);
     await expect(testKeySystem(eme, keySystem, [])).rejects.toThrow();
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
+    expect(requestMediaKeySystemAccessMock).toHaveBeenCalledTimes(1);
   });
 
   it("should reject if the keySystem seems to be supported but the EME workflow fail", async () => {
@@ -74,8 +58,8 @@ describe("find_key_systems - ", () => {
     but that is failing when performing the usual EME workflow of creating mediaKeys, creating a session
     and generating a request. */
 
-    mocks.canRelyOnRequestMediaKeySystemAccess.mockImplementation(() => false);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() =>
+    canRelyOnEMEMock.mockImplementation(() => false);
+    requestMediaKeySystemAccessMock.mockImplementation(() =>
       Promise.resolve({
         createMediaKeys: () => ({
           createSession: () => ({
@@ -86,9 +70,7 @@ describe("find_key_systems - ", () => {
         }),
       }),
     );
-    const eme = getEmeApiImplementation("auto");
-    assert(eme !== null);
     await expect(testKeySystem(eme, keySystem, [])).rejects.toThrow();
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
+    expect(requestMediaKeySystemAccessMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -66,9 +66,11 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown # Needed for fmt:rust:check
       - run: npm run fmt:prettier:check # js formatting
       - run: npm run fmt:rust:check # rs formatting
-      - run: npm run types:all
-      - run: npm run lint:all
-      - run: npm run test:unit # Run RxPlayer unit tests
+      - run: npm run check # basic checks
+      - run: npm run test:unit
+      - run: npm run lint:demo
+      - run: npm run lint:tests
+      - run: npm run lint:scripts
 
   integration_linux_chrome:
     uses: ./.github/workflows/integration_tests_base.yml
@@ -114,7 +116,6 @@ jobs:
           sudo add-apt-repository multiverse && sudo apt update && sudo apt install -y
           ubuntu-restricted-extras
       - run: npm ci
-      - run: npm run build
       - run: npm run test:memory
 
   performance_tests:
@@ -139,7 +140,7 @@ jobs:
       - run: export DISPLAY=:99
       - run: sudo Xvfb -ac :99 -screen 0 1280x1024x24 > /dev/null 2>&1 & # optional
       - run:
-          npm run test:performance -- --branch stable --remote-git-url
+          node tests/performance/run.mjs --branch stable --remote-git-url
           https://github.com/canalplus/rx-player.git
 
   publish_dev:
@@ -161,19 +162,15 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v4
         with:
-          # Use the latest available patch in the current major line instead of
-          # mutating the bundled npm in-place during publishing.
-          node-version: 24
-          check-latest: true
-          package-manager-cache: false
+          node-version: ${{ matrix.node-version }}
           registry-url: "https://registry.npmjs.org"
 
       - name: Extract version from tag
@@ -197,6 +194,10 @@ jobs:
           fi
           echo "Canal patch check passed ✓"
 
+      # Ensure npm 11.5.1 or later is installed for OIDC
+      - name: Update npm
+        run: npm install -g npm@latest
+
       - name: Install RxPlayer dependencies
         run: npm ci
 
@@ -204,9 +205,7 @@ jobs:
         run: npm run update-version "${{ steps.get_version.outputs.version }}"
 
       - name: Build and publish dev version
-        run: |
-          npm run build
-          npm publish --tag dev --provenance
+        run: npm publish --tag dev --provenance
 
       - name: Apply Canal+ patch
         run: git apply ./scripts/canal-release.patch
@@ -215,9 +214,8 @@ jobs:
         run: npm run update-version "${{ steps.get_version.outputs.canal_version }}"
 
       - name: Build and publish Canal version
-        run: |
-          npm run build
-          npm publish --tag canal --provenance
+
+        run: npm publish --tag canal --provenance
 
   publish_official:
     if: needs.determine_release_type.outputs.release_type == 'official'
@@ -241,7 +239,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
 
     steps:
       - uses: actions/checkout@v4
@@ -249,14 +247,14 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0 # fetch all branches and history
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v4
         with:
-          # Avoid relying on a cached lts/* alias and let setup-node resolve the
-          # newest available Node 24 patch for the release.
-          node-version: 24
-          check-latest: true
-          package-manager-cache: false
+          node-version: ${{ matrix.node-version }}
           registry-url: "https://registry.npmjs.org"
+
+      # Ensure npm 11.5.1 or later is installed for OIDC
+      - name: Update npm
+        run: npm install -g npm@latest
 
       - name: Install RxPlayer dependencies
         run: npm ci
@@ -288,6 +286,4 @@ jobs:
           git push origin stable
 
       - name: Build and publish official release
-        run: |
-          npm run build
-          npm publish --provenance
+        run: npm publish --provenance

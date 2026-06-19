@@ -108,7 +108,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
     this._pipelines = pipelines.manifest;
     this._transportName = pipelines.transportName;
     this._settings = settings;
-    this._canceller = new TaskCanceller("ManifestFetcher");
+    this._canceller = new TaskCanceller();
     this._isStarted = false;
     this._isRefreshPending = false;
     this._consecutiveUnsafeMode = 0;
@@ -120,12 +120,9 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
    *
    * Once `dispose` has been called. This `ManifestFetcher` cannot be relied on
    * anymore.
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * cancellation. Used for debugging matters, especially for debug log
-   * inspection.
    */
-  public dispose(reason: string | undefined) {
-    this._canceller.cancel(reason ?? "ManifestFetcher dispose");
+  public dispose() {
+    this._canceller.cancel();
     this.removeEventListener();
   }
 
@@ -177,12 +174,6 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
    * will be triggered immediately.
    */
   public updateContentUrls(urls: string[] | undefined, refreshNow: boolean): void {
-    // Keep track of the application-provided content URLs.
-    this._manifestUrls = urls;
-    // Indicate that we want to prioritize for the next refresh.
-    // Once a refreshed Manifest has been parsed we still let the Manifest's own
-    // URL list drive subsequent refreshes (e.g. if the transport/parser updated
-    // it on purpose).
     this._prioritizedContentUrl = urls?.[0] ?? undefined;
     if (refreshNow) {
       this.scheduleManualRefresh({
@@ -478,7 +469,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
      * be effectively considered.
      * `nextRefreshCanceller` will allow to cancel every other when one is triggered.
      */
-    const nextRefreshCanceller = new TaskCanceller("ManifestFetcher refresh handling");
+    const nextRefreshCanceller = new TaskCanceller();
     nextRefreshCanceller.linkToSignal(this._canceller.signal);
 
     /* Function to manually schedule a Manifest refresh */
@@ -495,7 +486,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
       );
       const timeoutId = setTimeout(
         () => {
-          nextRefreshCanceller.cancel("manifest request timeout");
+          nextRefreshCanceller.cancel();
           this._triggerNextManifestRefresh(manifest, {
             enablePartialRefresh,
             unsafeMode,
@@ -512,7 +503,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
     if (manifest.expired !== null) {
       const timeoutId = setTimeout(() => {
         manifest.expired?.then(() => {
-          nextRefreshCanceller.cancel("manifest expiration");
+          nextRefreshCanceller.cancel();
           this._triggerNextManifestRefresh(manifest, {
             enablePartialRefresh: false,
             unsafeMode: unsafeModeEnabled,
@@ -582,7 +573,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
       }
       const timeoutId = setTimeout(
         () => {
-          nextRefreshCanceller.cancel("manifest request timeout");
+          nextRefreshCanceller.cancel();
           this._triggerNextManifestRefresh(manifest, {
             enablePartialRefresh: false,
             unsafeMode: unsafeModeEnabled,
@@ -614,16 +605,10 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
     let fullRefresh: boolean;
     let refreshURL: string | undefined;
     if (this._prioritizedContentUrl !== null) {
-      // `updateContentUrls` explicitly requested that the next refresh uses that
-      // URL. This override is one-shot on purpose.
       fullRefresh = true;
       refreshURL = this._prioritizedContentUrl;
       this._prioritizedContentUrl = null;
     } else {
-      // Outside of that explicit one-shot override, prefer the URLs currently
-      // exposed by the Manifest itself. This allows parser/content-level URL
-      // updates (e.g. redirects or manifest-provided alternatives) to stay the
-      // source of truth after the refresh completed.
       fullRefresh = !enablePartialRefresh || manifestUpdateUrl === undefined;
       refreshURL = fullRefresh ? manifest.getUrls()[0] : manifestUpdateUrl;
     }
@@ -724,7 +709,7 @@ export default class ManifestFetcher extends EventEmitter<IManifestFetcherEvent>
       return;
     }
     this.trigger("error", err);
-    this.dispose("ManifestFetcher fatal err");
+    this.dispose();
   }
 }
 

@@ -1,4 +1,3 @@
-import { expect } from 'chai';
 import Decrypter from '../../../src/crypt/decrypter';
 
 describe('Decrypter', function () {
@@ -6,7 +5,7 @@ describe('Decrypter', function () {
     const data = get128cbcData();
 
     const config = { enableSoftwareAES: true };
-    const decrypter = new Decrypter(config);
+    const decrypter = new Decrypter(config, { removePKCS7Padding: true });
     const cbcMode = 0;
 
     decrypter.softwareDecrypt(data.encrypted, data.key, data.iv, cbcMode);

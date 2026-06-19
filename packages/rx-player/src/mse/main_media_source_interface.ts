@@ -1,5 +1,5 @@
 import type { IMediaSource, ISourceBuffer } from "../compat/browser_compatibility_types";
-import BROWSER_GLOBALS from "../compat/browser_compatibility_types";
+import { MediaSource_ } from "../compat/browser_compatibility_types";
 import tryToChangeSourceBufferType from "../compat/change_source_buffer_type";
 import { onSourceClose, onSourceEnded, onSourceOpen } from "../compat/event_listeners";
 import { MediaError, SourceBufferError } from "../errors";
@@ -85,9 +85,8 @@ export default class MainMediaSourceInterface
     super();
     this.id = id;
     this.sourceBuffers = [];
-    this._canceller = new TaskCanceller("MainMediaSourceInterface");
+    this._canceller = new TaskCanceller();
 
-    const { MediaSource_ } = BROWSER_GLOBALS;
     if (isNullOrUndefined(MediaSource_)) {
       throw new MediaError(
         "MEDIA_SOURCE_NOT_SUPPORTED",
@@ -161,16 +160,14 @@ export default class MainMediaSourceInterface
   }
 
   /** @see IMediaSourceInterface */
-  public interruptDurationSetting(reason: string | undefined) {
-    this._durationUpdater.stopUpdating(reason);
+  public interruptDurationSetting() {
+    this._durationUpdater.stopUpdating();
   }
 
   /** @see IMediaSourceInterface */
   public maintainEndOfStream() {
     if (this._endOfStreamCanceller === null) {
-      this._endOfStreamCanceller = new TaskCanceller(
-        "MainMediaSourceInterface EndOfStream",
-      );
+      this._endOfStreamCanceller = new TaskCanceller();
       this._endOfStreamCanceller.linkToSignal(this._canceller.signal);
       log.debug("mse", "end-of-stream order received.");
       maintainEndOfStream(this._mediaSource, this._endOfStreamCanceller.signal);
@@ -181,15 +178,15 @@ export default class MainMediaSourceInterface
   public stopEndOfStream() {
     if (this._endOfStreamCanceller !== null) {
       log.debug("mse", "resume-stream order received.");
-      this._endOfStreamCanceller.cancel("MediaSourceInterface stopEndOfStream");
+      this._endOfStreamCanceller.cancel();
       this._endOfStreamCanceller = null;
     }
   }
 
   /** @see IMediaSourceInterface */
-  public dispose(reason: string | undefined) {
-    this.sourceBuffers.forEach((s) => s.dispose(reason));
-    this._canceller.cancel(reason ?? "MainMediaSourceInterface dispose");
+  public dispose() {
+    this.sourceBuffers.forEach((s) => s.dispose());
+    this._canceller.cancel();
     resetMediaSource(this._mediaSource);
   }
 }
@@ -234,7 +231,7 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
   constructor(sbType: SourceBufferType, codec: string, sourceBuffer: ISourceBuffer) {
     this.type = sbType;
     this.codec = codec;
-    this._canceller = new TaskCanceller("MainSourceBufferInterface " + sbType);
+    this._canceller = new TaskCanceller();
     this._sourceBuffer = sourceBuffer;
     this._operationQueue = [];
     this._currentOperations = [];
@@ -293,7 +290,7 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
   }
 
   /** @see ISourceBufferInterface */
-  public abort(reason: string | undefined): void {
+  public abort(): void {
     try {
       this._sourceBuffer.abort();
     } catch (err) {
@@ -303,17 +300,17 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
         err instanceof Error ? err : "Unknown Error",
       );
     }
-    this._emptyCurrentQueue(reason);
+    this._emptyCurrentQueue();
   }
 
   /** @see ISourceBufferInterface */
-  public dispose(reason: string | undefined): void {
+  public dispose(): void {
     try {
       this._sourceBuffer.abort();
     } catch (_) {
       // we don't care
     }
-    this._emptyCurrentQueue(reason);
+    this._emptyCurrentQueue();
   }
 
   private _onError(evt: Event) {
@@ -363,16 +360,8 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
     this._performNextOperation();
   }
 
-  /**
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * action. Used for debugging matters, especially for debug log
-   * inspection.
-   */
-  private _emptyCurrentQueue(reason: string | undefined): void {
-    const error = new CancellationError(
-      "MainSourceBufferInterface queue " + this.type,
-      reason,
-    );
+  private _emptyCurrentQueue(): void {
+    const error = new CancellationError();
     if (this._currentOperations.length > 0) {
       this._currentOperations.forEach((op) => {
         op.reject(error);
@@ -563,17 +552,12 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
     const sourceBuffer = this._sourceBuffer;
     const { codec, timestampOffset, appendWindow = [] } = params;
     if (codec !== undefined && codec !== this.codec) {
-      log.debug("mse", "updating codec", {
-        type: this.type,
-        prevCodec: this.codec,
-        newCodec: codec,
-      });
+      log.debug("mse", "updating codec", { prevCodec: this.codec, newCodec: codec });
       const hasUpdatedSourceBufferType = tryToChangeSourceBufferType(sourceBuffer, codec);
       if (hasUpdatedSourceBufferType) {
         this.codec = codec;
       } else {
         log.debug("mse", "could not update codec", {
-          type: this.type,
           prevCodec: this.codec,
           newCodec: codec,
         });
@@ -586,7 +570,6 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
     ) {
       const newTimestampOffset = timestampOffset;
       log.debug("mse", "updating timestampOffset", {
-        type: this.type,
         codec,
         prevTimestampOffset: sourceBuffer.timestampOffset,
         newTimestampOffset,
@@ -597,7 +580,6 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
     if (appendWindow[0] === undefined) {
       if (sourceBuffer.appendWindowStart > 0) {
         log.debug("mse", "re-setting `appendWindowStart`", {
-          type: this.type,
           prevWindowStart: sourceBuffer.appendWindowStart,
         });
         sourceBuffer.appendWindowStart = 0;
@@ -606,14 +588,12 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
       if (appendWindow[0] >= sourceBuffer.appendWindowEnd) {
         const newWindowEnd = appendWindow[0] + 1;
         log.debug("mse", "pre-updating `appendWindowEnd`", {
-          type: this.type,
           prevWindowEnd: sourceBuffer.appendWindowEnd,
           newWindowEnd,
         });
         sourceBuffer.appendWindowEnd = newWindowEnd;
       }
       log.debug("mse", "setting `appendWindowStart`", {
-        type: this.type,
         appendWindowStart: appendWindow[0],
       });
       sourceBuffer.appendWindowStart = appendWindow[0];
@@ -622,14 +602,12 @@ export class MainSourceBufferInterface implements ISourceBufferInterface {
     if (appendWindow[1] === undefined) {
       if (sourceBuffer.appendWindowEnd !== Infinity) {
         log.debug("mse", "re-setting `appendWindowEnd`", {
-          type: this.type,
           prevWindowStart: sourceBuffer.appendWindowStart,
         });
         sourceBuffer.appendWindowEnd = Infinity;
       }
     } else if (appendWindow[1] !== sourceBuffer.appendWindowEnd) {
       log.debug("mse", "setting `appendWindowEnd`", {
-        type: this.type,
         prevWindowEnd: sourceBuffer.appendWindowEnd,
         newWindowEnd: appendWindow[1],
       });

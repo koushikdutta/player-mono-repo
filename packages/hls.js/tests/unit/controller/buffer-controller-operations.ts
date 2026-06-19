@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import BufferController from '../../../src/controller/buffer-controller';
@@ -6,19 +6,11 @@ import { FragmentTracker } from '../../../src/controller/fragment-tracker';
 import { ErrorDetails, ErrorTypes } from '../../../src/errors';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
-import {
-  ElementaryStreamTypes,
-  Fragment,
-  type MediaFragment,
-} from '../../../src/loader/fragment';
+import { ElementaryStreamTypes, Fragment } from '../../../src/loader/fragment';
 import M3U8Parser from '../../../src/loader/m3u8-parser';
 import { PlaylistLevelType } from '../../../src/types/loader';
 import { ChunkMetadata } from '../../../src/types/transmuxer';
-import {
-  MockMediaElement,
-  MockMediaSource,
-  type MockSourceBuffer,
-} from '../../mocks/mock-media';
+import { MockMediaElement, MockMediaSource } from '../utils/mock-media';
 import type BufferOperationQueue from '../../../src/controller/buffer-operation-queue';
 import type {
   BufferOperation,
@@ -31,8 +23,10 @@ import type {
   NetworkComponentAPI,
 } from '../../../src/types/component-api';
 import type { BufferAppendingData } from '../../../src/types/events';
+import type { MockSourceBuffer } from '../utils/mock-media';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 const sandbox = sinon.createSandbox();
 
 type HlsTestable = Omit<Hls, 'networkControllers' | 'coreComponents'> & {
@@ -66,28 +60,20 @@ function setSourceBufferBufferedRange(
 
 function evokeTrimBuffers(hls: HlsTestable) {
   const frag = new Fragment(PlaylistLevelType.MAIN, '');
-  frag.sn = 0;
-  hls.trigger(Events.FRAG_CHANGED, {
-    frag: frag as MediaFragment,
-    previousFrag: null,
-  });
+  hls.trigger(Events.FRAG_CHANGED, { frag });
 }
 
 describe('BufferController with attached media', function () {
-  let timers: sinon.SinonFakeTimers;
   let hls: HlsTestable;
   let fragmentTracker: FragmentTracker;
   let bufferController: BufferController;
   let operationQueue: BufferOperationQueue;
   let triggerSpy: sinon.SinonSpy;
-  let setTimeoutSpy: sinon.SinonSpy;
-  let clearTimeoutSpy: sinon.SinonSpy;
   let shiftAndExecuteNextSpy: sinon.SinonSpy;
   let queueAppendBlockerSpy: sinon.SinonSpy;
   let mockMedia: MockMediaElement;
   let mockMediaSource: MockMediaSource;
   beforeEach(function () {
-    timers = sinon.useFakeTimers({ shouldClearNativeTimers: true } as any);
     hls = new Hls({
       // debug: true,
     }) as unknown as HlsTestable;
@@ -117,15 +103,12 @@ describe('BufferController with attached media', function () {
       },
     });
     triggerSpy = sandbox.spy(hls, 'trigger');
-    setTimeoutSpy = sandbox.spy(self, 'setTimeout');
-    clearTimeoutSpy = sandbox.spy(self, 'clearTimeout');
     shiftAndExecuteNextSpy = sandbox.spy(operationQueue, 'shiftAndExecuteNext');
     queueAppendBlockerSpy = sandbox.spy(operationQueue, 'appendBlocker');
   });
 
   afterEach(function () {
     sandbox.restore();
-    timers.restore();
     hls.destroy();
   });
 
@@ -281,355 +264,6 @@ describe('BufferController with attached media', function () {
           'The queue should have been cycled',
         ).to.have.callCount(i + 1);
       });
-    });
-
-    it('should not set timeout during buffer append operation when appendTimeout is Infinity', function () {
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-        expect(setTimeoutSpy).to.not.have.been.called;
-      });
-    });
-
-    it('should set timeout during buffer append operation when appendTimeout is finite', function () {
-      hls.config.appendTimeout = 5000;
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-      });
-    });
-
-    it('should clear timeout on successful buffer append completion', function () {
-      hls.config.appendTimeout = 5000;
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-
-        const timeoutId = track?.bufferAppendTimeoutId;
-
-        expect(timeoutId).to.be.a('number');
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-
-        buffer.dispatchEvent(new Event('updateend'));
-
-        expect(clearTimeoutSpy).to.have.been.calledWith(timeoutId);
-        expect(track?.bufferAppendTimeoutId).to.be.undefined;
-      });
-    });
-
-    it('should clear timeout on buffer append error', function () {
-      hls.config.appendTimeout = 5000;
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-
-        const timeoutId = track?.bufferAppendTimeoutId;
-
-        expect(timeoutId).to.be.a('number');
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-
-        buffer.dispatchEvent(new Event('error'));
-
-        expect(clearTimeoutSpy).to.have.been.calledWith(timeoutId);
-        expect(track?.bufferAppendTimeoutId).to.be.undefined;
-      });
-    });
-
-    it('should handle timeout during buffer append operation', function () {
-      hls.config.appendTimeout = 1000;
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-        // expect 2*default*target-duration
-        expect(setTimeoutSpy).to.have.been.calledWith(sinon.match.func, 20000);
-
-        // forward timer
-        timers.tick(20000);
-
-        expect(buffer.abort).to.have.callCount(1);
-        expect(clearTimeoutSpy).to.have.callCount(i + 1);
-
-        const [, errorEvent] = triggerSpy.lastCall.args;
-
-        expect(errorEvent.error.message).to.equal(`${name}-append-timeout`);
-      });
-    });
-
-    it('should calculate timeout based on level target duration', function () {
-      hls.config.appendTimeout = 1000;
-
-      const level = `#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:6
-#EXTINF:6
-1.seg
-#EXTINF:6
-2.seg
-#EXT-X-ENDLIST
-`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://domain/test.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-
-      mockMediaSource.duration = Infinity;
-
-      //update details
-      hls.trigger(Events.LEVEL_UPDATED, { details, level: 1 });
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        hls.trigger(Events.BUFFER_APPENDING, data);
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-        // expect 2*level-target-duration from playlist
-        expect(setTimeoutSpy).to.have.been.calledWith(sinon.match.func, 12000);
-      });
-    });
-
-    it('should calculate timeout based on buffered time', function () {
-      hls.config.appendTimeout = 1000;
-
-      const level = `#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:6
-#EXTINF:6
-1.seg
-#EXTINF:6
-2.seg
-#EXT-X-ENDLIST
-`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://domain/test.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-
-      mockMediaSource.duration = Infinity;
-
-      //update details
-      hls.trigger(Events.LEVEL_UPDATED, { details, level: 1 });
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        setSourceBufferBufferedRange(bufferController, name, 0, 30);
-        hls.trigger(Events.BUFFER_APPENDING, data);
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-        // buffered is [0, 30], so we expect it to be 30000ms
-        expect(setTimeoutSpy).to.have.been.calledWith(sinon.match.func, 30000);
-      });
-    });
-
-    it('should calculate timeout based on provided configuration', function () {
-      hls.config.appendTimeout = 40000;
-
-      const level = `#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:6
-#EXTINF:6
-1.seg
-#EXTINF:6
-2.seg
-#EXT-X-ENDLIST
-`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://domain/test.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-
-      mockMediaSource.duration = Infinity;
-
-      //update details
-      hls.trigger(Events.LEVEL_UPDATED, { details, level: 1 });
-
-      queueNames.forEach((name, i) => {
-        const track = getSourceBufferTrack(bufferController, name);
-        const buffer = track?.buffer;
-        expect(buffer).to.not.be.undefined;
-        if (!buffer) {
-          return;
-        }
-        const segmentData = new Uint8Array();
-        const frag = new Fragment(PlaylistLevelType.MAIN, '');
-        const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-        const data: BufferAppendingData = {
-          parent: PlaylistLevelType.MAIN,
-          type: name,
-          data: segmentData,
-          frag,
-          part: null,
-          chunkMeta,
-        };
-
-        setSourceBufferBufferedRange(bufferController, name, 0, 30);
-        hls.trigger(Events.BUFFER_APPENDING, data);
-        expect(setTimeoutSpy).to.have.callCount(i + 1);
-        // 2*level-target-duration is 12, buffered is [0, 30], but configured value is 40, so use 40
-        expect(setTimeoutSpy).to.have.been.calledWith(sinon.match.func, 40000);
-      });
-    });
-
-    it('should clear timeout when track is reset', function () {
-      hls.config.appendTimeout = 5000;
-
-      const segmentData = new Uint8Array([1, 2, 3, 4]);
-      const frag = new Fragment(PlaylistLevelType.MAIN, '');
-      const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-      const data: BufferAppendingData = {
-        parent: PlaylistLevelType.MAIN,
-        type: 'video',
-        data: segmentData,
-        frag,
-        part: null,
-        chunkMeta,
-      };
-
-      hls.trigger(Events.BUFFER_APPENDING, data);
-
-      const videoTrack = getSourceBufferTrack(bufferController, 'video');
-      const timeoutId = videoTrack?.bufferAppendTimeoutId;
-      expect(timeoutId).to.be.a('number');
-
-      // Reset buffer
-      hls.trigger(Events.BUFFER_RESET, undefined);
-
-      expect(clearTimeoutSpy).to.have.been.calledWith(timeoutId);
     });
 
     it('should cycle the SourceBuffer operation queue if the sourceBuffer does not exist while appending', function () {
@@ -788,7 +422,8 @@ describe('BufferController with attached media', function () {
       ).to.have.been.calledOnce;
     });
 
-    it('Errors and signals flushed with error when the requested remove range is not valid', function () {
+    it('dequeues the remove operation if the requested remove range is not valid', function () {
+      // Does not flush if start greater than end
       hls.trigger(Events.BUFFER_FLUSHING, {
         startOffset: 9001,
         endOffset: 9000,
@@ -818,27 +453,7 @@ describe('BufferController with attached media', function () {
       expect(
         triggerSpy,
         'Only Events.BUFFER_FLUSHING should have been triggered',
-      ).to.have.been.calledThrice;
-      const err1 = triggerSpy.getCall(1).lastArg.error;
-      const err2 = triggerSpy.getCall(2).lastArg.error;
-      expect(triggerSpy).to.have.been.calledWith(Events.BUFFER_FLUSHED, {
-        start: 0,
-        end: 0,
-        type: 'video',
-        error: err1,
-      });
-      expect(err1.message).to.eq(
-        'Cannot remove invalid range (9001 >= 9000) from the video SourceBuffer',
-      );
-      expect(triggerSpy).to.have.been.calledWith(Events.BUFFER_FLUSHED, {
-        start: 0,
-        end: 0,
-        type: 'audio',
-        error: err2,
-      });
-      expect(err2.message).to.eq(
-        'Cannot remove invalid range (9001 >= 9000) from the audio SourceBuffer',
-      );
+      ).to.have.been.calledOnce;
     });
   });
 
@@ -1100,7 +715,7 @@ describe('BufferController with attached media', function () {
   describe('onBufferEos', function () {
     it('marks the ExtendedSourceBuffer as ended', function () {
       // No type arg ends both SourceBuffers
-      hls.trigger(Events.BUFFER_EOS, { type: null });
+      hls.trigger(Events.BUFFER_EOS, {});
       queueNames.forEach((type) => {
         const track = getSourceBufferTrack(bufferController, type);
         const buffer = track?.buffer;
@@ -1110,226 +725,6 @@ describe('BufferController with attached media', function () {
         }
         expect(track.ended, 'SourceBufferTrack.ended').to.be.true;
       });
-    });
-  });
-
-  describe('blockAudio / unblockAudio', function () {
-    function triggerAudioAppend(start: number, duration: number) {
-      const frag = new Fragment(PlaylistLevelType.AUDIO, '');
-      frag.start = start;
-      frag.duration = duration;
-      const chunkMeta = new ChunkMetadata(frag.start, 0, 0, 0);
-      const data: BufferAppendingData = {
-        parent: PlaylistLevelType.AUDIO,
-        type: 'audio',
-        data: new Uint8Array(),
-        frag,
-        part: null,
-        chunkMeta,
-        offset: start,
-      };
-      hls.trigger(Events.BUFFER_APPENDING, data);
-      return frag;
-    }
-
-    function triggerVideoAppend(start: number, duration: number) {
-      const frag = new Fragment(PlaylistLevelType.MAIN, '');
-      frag.start = start;
-      frag.duration = duration;
-      const chunkMeta = new ChunkMetadata(frag.start, 0, 0, 0);
-      const data: BufferAppendingData = {
-        parent: PlaylistLevelType.MAIN,
-        type: 'video',
-        data: new Uint8Array(),
-        frag,
-        part: null,
-        chunkMeta,
-        offset: start,
-      };
-      hls.trigger(Events.BUFFER_APPENDING, data);
-      return frag;
-    }
-
-    function getAudioQueue(): BufferOperation[] {
-      return (operationQueue as any).queues.audio;
-    }
-
-    function completeAppend(type: SourceBufferName) {
-      const track = getSourceBufferTrack(bufferController, type);
-      track?.buffer?.dispatchEvent(new Event('updateend'));
-    }
-
-    it('blocks audio append when video buffer is empty', function () {
-      const audioQueue = getAudioQueue();
-      // Audio arrives with no video buffered - first append is not blocked
-      triggerAudioAppend(0, 2);
-      // Queue should have block-audio op followed by the audio append
-      expect(audioQueue.length).to.equal(1);
-      expect(audioQueue[0].label).to.equal('append-audio');
-
-      audioQueue.length = 0;
-      setSourceBufferBufferedRange(bufferController, 'audio', 0, 2);
-
-      // Morem audio arrives with no video buffered - blocked
-      triggerAudioAppend(2, 4);
-
-      // Queue should have block-audio op followed by the audio append
-      expect(audioQueue.length).to.equal(2);
-      expect(audioQueue[0].label).to.equal('block-audio');
-      expect(audioQueue[1].label).to.equal('append-audio');
-    });
-
-    it('does not block audio append when video is already buffered at audio start', function () {
-      // Buffer video first
-      setSourceBufferBufferedRange(bufferController, 'video', 0, 5);
-
-      const audioQueue = getAudioQueue();
-      triggerAudioAppend(0, 2);
-
-      // Should not be blocked - just the append
-      expect(audioQueue.length).to.equal(1);
-      expect(audioQueue[0].label).to.equal('append-audio');
-    });
-
-    it('blocks audio when audio is ahead of video', function () {
-      // Video has buffered 0-5, but audio segment starts at 6 (ahead of video)
-      setSourceBufferBufferedRange(bufferController, 'video', 0, 5);
-      setSourceBufferBufferedRange(bufferController, 'audio', 0, 6);
-      (bufferController as any).lastVideoAppendEnd = 5;
-
-      const audioQueue = getAudioQueue();
-      triggerAudioAppend(6, 2);
-
-      expect(audioQueue.length).to.equal(2);
-      expect(audioQueue[0].label).to.equal('block-audio');
-      expect(audioQueue[1].label).to.equal('append-audio');
-    });
-
-    it('unblocks audio when video append advances past blocked audio position', function () {
-      const audioQueue = getAudioQueue();
-      // Audio arrives first, second append gets blocked (no video buffered)
-      setSourceBufferBufferedRange(bufferController, 'audio', 0, 1);
-      triggerAudioAppend(1, 1);
-      expect(audioQueue[0].label).to.equal('block-audio');
-
-      // Video append arrives — advances lastVideoAppendEnd past audio pTime
-      // pTime = 0 + 2 * 0.05 = 0.1, videoAppendEnd = 4
-      triggerVideoAppend(0, 4);
-
-      // block-audio execute handler re-runs via executeNext('audio'),
-      // sees lastVideoAppendEnd (4) > pTime (0.1), calls unblockAudio
-      expect(audioQueue[0].label).to.equal('append-audio');
-    });
-
-    it('executes audio append after video unblocks it', function () {
-      const audioBuffer = getSourceBufferTrack(
-        bufferController,
-        'audio',
-      )?.buffer;
-      expect(audioBuffer).to.exist;
-
-      // Audio arrives first, gets blocked
-      triggerAudioAppend(0, 2);
-
-      // Video append arrives and unblocks audio
-      triggerVideoAppend(0, 4);
-
-      // Audio append should have executed (appendBuffer called)
-      expect(audioBuffer!.appendBuffer).to.have.been.calledOnce;
-    });
-
-    it('blocks each audio segment independently and releases as video advances', function () {
-      const audioBuffer = getSourceBufferTrack(
-        bufferController,
-        'audio',
-      )?.buffer;
-      const audioQueue = getAudioQueue();
-
-      // First audio is appended
-      setSourceBufferBufferedRange(bufferController, 'audio', 0, 2);
-
-      // Second audio also triggers block (guard removed)
-      triggerAudioAppend(2, 2);
-      triggerAudioAppend(2, 2);
-      expect(audioQueue.length).to.equal(4);
-      expect(audioQueue[0].label).to.equal('block-audio');
-      expect(audioQueue[1].label).to.equal('append-audio');
-      expect(audioQueue[2].label).to.equal('block-audio');
-      expect(audioQueue[3].label).to.equal('append-audio');
-
-      // Video arrives and unblocks first block-audio
-      triggerVideoAppend(0, 4);
-
-      // First block-audio removed, first append-audio executes
-      expect(audioQueue[0].label).to.equal('append-audio');
-      expect(audioBuffer!.appendBuffer).to.have.been.calledOnce;
-
-      // Complete first audio append — second block-audio becomes head,
-      // its execute runs and self-resolves (lastVideoAppendEnd=4 > pTime=2.1)
-      completeAppend('audio');
-      expect(audioBuffer!.appendBuffer).to.have.been.calledTwice;
-    });
-
-    it('audio queue does not lock when block-audio is behind an in-flight append (#7808)', function () {
-      const audioBuffer = getSourceBufferTrack(
-        bufferController,
-        'audio',
-      )?.buffer;
-      const audioQueue = getAudioQueue();
-
-      // Video is buffered so first audio append goes through without blocking
-      setSourceBufferBufferedRange(bufferController, 'video', 0, 4);
-      (bufferController as any).lastVideoAppendEnd = 4;
-      triggerAudioAppend(0, 2);
-      expect(audioQueue.length).to.equal(1);
-      expect(audioQueue[0].label).to.equal('append-audio');
-      expect(audioBuffer!.appendBuffer).to.have.been.calledOnce;
-      setSourceBufferBufferedRange(bufferController, 'audio', 0, 2);
-
-      // While audio[0] is still in-flight (no updateend yet), second audio
-      // arrives ahead of video — block-audio lands behind the in-flight append
-      triggerAudioAppend(6, 2);
-      expect(audioQueue.length).to.equal(3);
-      expect(audioQueue[0].label).to.equal('append-audio');
-      expect(audioQueue[1].label).to.equal('block-audio');
-      expect(audioQueue[2].label).to.equal('append-audio');
-
-      // Video append arrives — advances lastVideoAppendEnd to 8
-      triggerVideoAppend(4, 4);
-
-      // block-audio is not at head so isAudioBlocked() is false;
-      // video handler just updates lastVideoAppendEnd
-      expect(audioQueue[1].label).to.equal('block-audio');
-
-      // First audio completes — shiftAndExecuteNext makes block-audio the head,
-      // its execute handler sees lastVideoAppendEnd(8) > pTime(6.1) and self-resolves
-      completeAppend('audio');
-      expect(
-        audioQueue.some((op) => op.label === 'block-audio'),
-        'block-audio should have self-resolved',
-      ).to.be.false;
-      expect(audioBuffer!.appendBuffer).to.have.been.calledTwice;
-    });
-
-    it('does not block audio from main parent (muxed content)', function () {
-      const audioQueue = getAudioQueue();
-      // Audio with parent='main' should never be blocked
-      const frag = new Fragment(PlaylistLevelType.MAIN, '');
-      frag.start = 0;
-      frag.duration = 2;
-      const chunkMeta = new ChunkMetadata(0, 0, 0, 0);
-      hls.trigger(Events.BUFFER_APPENDING, {
-        parent: PlaylistLevelType.MAIN,
-        type: 'audio',
-        data: new Uint8Array(),
-        frag,
-        part: null,
-        chunkMeta,
-        offset: 0,
-      });
-
-      expect(audioQueue.length).to.equal(1);
-      expect(audioQueue[0].label).to.equal('append-audio');
     });
   });
 });

@@ -5,7 +5,6 @@ import type { ISegment, IThumbnailTrack } from "../../../manifest";
 import type { ICdnMetadata } from "../../../parsers/manifest";
 import type { IPeriod } from "../../../public_types";
 import type {
-  IRequestedData,
   IThumbnailLoader,
   IThumbnailLoaderOptions,
   IThumbnailPipeline,
@@ -47,7 +46,7 @@ export default function createThumbnailFetcher(
 
   interface IPendingThumbnailRequestInfo {
     /** Promise behind the thumbnail request. */
-    promise: Promise<IRequestedData<ArrayBuffer>>;
+    promise: Promise<IThumbnailResponse>;
     /**
      * Multiple caller might share the same request promise.
      * This reference counter keeps track of the number of caller that are
@@ -87,8 +86,6 @@ export default function createThumbnailFetcher(
   ): Promise<IThumbnailResponse> {
     cancellationSignal.register(onCancellation);
 
-    const { segment: thumbnail, track: thumbnailTrack } = thumbnailContext;
-
     let currRequestInfo: IPendingThumbnailRequestInfo;
 
     // First check if we're not requesting again the last thumbnail
@@ -116,12 +113,10 @@ export default function createThumbnailFetcher(
         throw err;
       }
       cancellationSignal.deregister(onCancellation);
-
-      if (cancellationSignal.isCancelled()) {
-        throw cancellationSignal.cancellationError;
-      }
-      return parseThumbnailStep(response);
+      return response;
     }
+
+    const { segment: thumbnail, track: thumbnailTrack } = thumbnailContext;
 
     // NOTE: For now, as multiple `fetchThumbnail` calls might rely on the
     // same request, it is difficult to let different request options
@@ -148,8 +143,8 @@ export default function createThumbnailFetcher(
      * This is different than `cancellationSignal` which is linked to this call,
      * as several calls might share the same request.
      */
-    const requestCanceller = new TaskCanceller("Thumbnail request");
-    const fetchPromise = fetchThumbnailStep();
+    const requestCanceller = new TaskCanceller();
+    const fetchPromise = doFetch();
     currRequestInfo = {
       thumbnailContext,
       promise: fetchPromise,
@@ -162,37 +157,37 @@ export default function createThumbnailFetcher(
         pendingRequestsInfo.splice(currRequestIdx, 1);
       }
     };
-    let fetchResult;
     try {
-      fetchResult = await fetchPromise;
+      const fetchResult = await fetchPromise;
+      clearRequestInfo();
+      return fetchResult;
     } catch (err) {
       clearRequestInfo();
-      cancellationSignal.deregister(onCancellation);
       throw err;
     }
 
-    clearRequestInfo();
-    cancellationSignal.deregister(onCancellation);
-    if (cancellationSignal.isCancelled()) {
-      throw cancellationSignal.cancellationError;
-    }
-    return parseThumbnailStep(fetchResult);
-
-    async function fetchThumbnailStep(): Promise<IRequestedData<ArrayBuffer>> {
+    async function doFetch() {
       log.debug("Thumbnails", "Beginning thumbnail request", { time: thumbnail.time });
+      let res;
       try {
-        const res = await scheduleRequestWithCdns(
+        res = await scheduleRequestWithCdns(
           thumbnailTrack.cdnMetadata,
           cdnPrioritizer,
           callLoaderWithUrl,
           objectAssign({ onRetry }, requestOptions),
           requestCanceller.signal,
         );
+
+        if (cancellationSignal.isCancelled()) {
+          return Promise.reject(cancellationSignal.cancellationError);
+        }
+
         log.debug("Thumbnails", "Thumbnail request ended with success", {
           time: thumbnail.time,
         });
-        return res;
+        cancellationSignal.deregister(onCancellation);
       } catch (err) {
+        cancellationSignal.deregister(onCancellation);
         if (err instanceof CancellationError) {
           log.debug("Thumbnails", "Thumbnail request aborted", { time: thumbnail.time });
           throw err;
@@ -200,16 +195,13 @@ export default function createThumbnailFetcher(
         log.debug("Thumbnails", "Thumbnail request failed", { time: thumbnail.time });
         throw errorSelector(err);
       }
-    }
 
-    function parseThumbnailStep(
-      rawResponse: IRequestedData<ArrayBuffer>,
-    ): IThumbnailResponse {
       try {
-        return pipeline.parseThumbnail(rawResponse.responseData, {
+        const parsed = pipeline.parseThumbnail(res.responseData, {
           thumbnail,
           thumbnailTrack,
         });
+        return parsed;
       } catch (error) {
         throw formatError(error, {
           defaultCode: "PIPELINE_PARSE_ERROR",
@@ -226,7 +218,7 @@ export default function createThumbnailFetcher(
       }
       pendingRequestsInfo[requestIdx].referenceCount--;
       if (pendingRequestsInfo[requestIdx].referenceCount <= 0) {
-        requestCanceller.cancel("Thumbnail request aborted");
+        requestCanceller.cancel();
         pendingRequestsInfo.splice(requestIdx, 1);
       }
     }
@@ -243,7 +235,7 @@ export default function createThumbnailFetcher(
         cdnMetadata,
         thumbnail,
         pipelineRequestOptions,
-        requestCanceller.signal,
+        cancellationSignal,
       );
     }
 

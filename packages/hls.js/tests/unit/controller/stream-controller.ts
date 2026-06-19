@@ -1,13 +1,12 @@
 /* eslint-disable dot-notation */
-import { expect, use } from 'chai';
-import { fakeXhr } from 'nise';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import { State } from '../../../src/controller/base-stream-controller';
 import { FragmentState } from '../../../src/controller/fragment-tracker';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
-import { ElementaryStreamTypes, Fragment } from '../../../src/loader/fragment';
+import { Fragment } from '../../../src/loader/fragment';
 import { LevelDetails } from '../../../src/loader/level-details';
 import { LoadStats } from '../../../src/loader/load-stats';
 import M3U8Parser from '../../../src/loader/m3u8-parser';
@@ -15,15 +14,14 @@ import { Level } from '../../../src/types/level';
 import { PlaylistLevelType } from '../../../src/types/loader';
 import { AttrList } from '../../../src/utils/attr-list';
 import { mockFragments as mockFragmentArray } from '../../mocks/data';
-import { TimeRangesMock } from '../../mocks/time-ranges.mock';
-import type BufferController from '../../../src/controller/buffer-controller';
 import type { FragmentTracker } from '../../../src/controller/fragment-tracker';
 import type StreamController from '../../../src/controller/stream-controller';
 import type { MediaFragment } from '../../../src/loader/fragment';
 import type { ParsedMultivariantPlaylist } from '../../../src/loader/m3u8-parser';
 import type { LevelAttributes } from '../../../src/types/level';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 describe('StreamController', function () {
   let fake;
@@ -34,7 +32,7 @@ describe('StreamController', function () {
   const mockFragments = mockFragmentArray as MediaFragment[];
 
   beforeEach(function () {
-    fake = fakeXhr.useFakeXMLHttpRequest();
+    fake = sinon.useFakeXMLHttpRequest();
     hls = new Hls({
       // Enable debug to catch callback errors and enable logging in these tests:
       // debug: true,
@@ -88,12 +86,11 @@ describe('StreamController', function () {
     } = result;
     hls.trigger(Events.MANIFEST_LOADED, {
       levels,
-      iframeVariants: [],
       audioTracks: [],
       contentSteering,
       url: 'http://www.example.com',
       stats: new LoadStats(),
-      networkDetails: new Response('ok'),
+      networkDetails: {},
       sessionData,
       sessionKeys,
       startTimeOffset,
@@ -138,7 +135,7 @@ describe('StreamController', function () {
         details,
         id: 0,
         level: 0,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
         stats: new LoadStats(),
         deliveryDirectives: null,
         levelInfo: new Level({
@@ -168,12 +165,11 @@ describe('StreamController', function () {
       } = result;
       hls.trigger(Events.MANIFEST_LOADED, {
         levels,
-        iframeVariants: [],
         audioTracks: [],
         contentSteering,
         url: 'http://www.example.com',
         stats: new LoadStats(),
-        networkDetails: new Response('ok'),
+        networkDetails: {},
         sessionData,
         sessionKeys,
         startTimeOffset,
@@ -190,7 +186,7 @@ describe('StreamController', function () {
         details,
         id: 0,
         level: 0,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
         stats: new LoadStats(),
         deliveryDirectives: null,
         levelInfo: new Level({
@@ -496,7 +492,7 @@ describe('StreamController', function () {
         stats: new LoadStats(),
         frag: firstFrag,
         part: null,
-        id: firstFrag.type,
+        id: 'main',
       });
       expect(seekStub).to.have.been.calledOnce;
     });
@@ -655,433 +651,6 @@ describe('StreamController', function () {
         expect(streamController['level']).to.equal(hls.nextAutoLevel);
         expect(streamController['bitrateTest']).to.be.false;
       });
-    });
-  });
-
-  describe('getBufferOutput', function () {
-    let media: any;
-    let mediaBuffer: any;
-
-    beforeEach(function () {
-      media = { buffered: new TimeRangesMock() };
-      mediaBuffer = { buffered: new TimeRangesMock() };
-      streamController['media'] = media;
-    });
-
-    it('should return media when altAudio is DISABLED', function () {
-      streamController['altAudio'] = 0; // AlternateAudio.DISABLED
-      streamController['mediaBuffer'] = mediaBuffer;
-      expect(streamController['getBufferOutput']()).to.equal(media);
-    });
-
-    it('should return media when altAudio is SWITCHING', function () {
-      streamController['altAudio'] = 1; // AlternateAudio.SWITCHING
-      streamController['mediaBuffer'] = mediaBuffer;
-      expect(streamController['getBufferOutput']()).to.equal(media);
-    });
-
-    it('should return mediaBuffer when altAudio is SWITCHED', function () {
-      streamController['altAudio'] = 2; // AlternateAudio.SWITCHED
-      streamController['mediaBuffer'] = mediaBuffer;
-      expect(streamController['getBufferOutput']()).to.equal(mediaBuffer);
-    });
-
-    it('should return media when mediaBuffer is null even if altAudio is SWITCHED', function () {
-      streamController['altAudio'] = 2; // AlternateAudio.SWITCHED
-      streamController['mediaBuffer'] = null;
-      expect(streamController['getBufferOutput']()).to.equal(media);
-    });
-  });
-
-  describe('checkFragmentChanged override', function () {
-    let media: any;
-    let mockFrag: Fragment;
-
-    beforeEach(function () {
-      mockFrag = new Fragment(PlaylistLevelType.MAIN, 'test.ts');
-      mockFrag.sn = 1;
-      mockFrag.level = 0;
-      mockFrag.setStart(5);
-      mockFrag.duration = 10;
-
-      media = {
-        readyState: 4,
-        seeking: false,
-        currentTime: 7,
-        buffered: new TimeRangesMock([5, 15]),
-      };
-      streamController['media'] = media;
-      streamController['fragmentTracker'].getAppendedFrag = sinon
-        .stub()
-        .returns(mockFrag);
-    });
-
-    it('should trigger FRAG_CHANGED event when fragment changes', function () {
-      const triggerSpy = sinon.spy(hls, 'trigger');
-      const oldFrag = new Fragment(
-        PlaylistLevelType.MAIN,
-        'old.ts',
-      ) as MediaFragment;
-      oldFrag.sn = 0;
-      oldFrag.level = 0;
-      streamController['fragPlaying'] = oldFrag;
-
-      const result = streamController['checkFragmentChanged']();
-
-      expect(result).to.be.true;
-      const calls = triggerSpy.getCalls();
-      let fragChangedCall;
-      for (let i = 0; i < calls.length; i++) {
-        if (calls[i].args[0] === Events.FRAG_CHANGED) {
-          fragChangedCall = calls[i];
-          break;
-        }
-      }
-      expect(fragChangedCall).to.exist;
-      expect(fragChangedCall?.args[1]).to.have.property('frag', mockFrag);
-    });
-
-    it('should trigger LEVEL_SWITCHED event when level changes', function () {
-      const triggerSpy = sinon.spy(hls, 'trigger');
-      const oldFrag = new Fragment(
-        PlaylistLevelType.MAIN,
-        'old.ts',
-      ) as MediaFragment;
-      oldFrag.sn = 0;
-      oldFrag.level = 1;
-
-      streamController['fragPlaying'] = oldFrag;
-
-      streamController['checkFragmentChanged']();
-
-      const calls = triggerSpy.getCalls();
-      let levelSwitchedCall;
-      for (let i = 0; i < calls.length; i++) {
-        if (calls[i].args[0] === Events.LEVEL_SWITCHED) {
-          levelSwitchedCall = calls[i];
-          break;
-        }
-      }
-      expect(levelSwitchedCall).to.exist;
-      expect(levelSwitchedCall?.args[1]).to.have.property('level', 0);
-    });
-
-    it('should return false when fragment has not changed', function () {
-      streamController['fragPlaying'] = mockFrag as MediaFragment;
-
-      const result = streamController['checkFragmentChanged']();
-
-      expect(result).to.be.false;
-    });
-  });
-
-  describe('flush lower quality back buffer when loopBackBufferFlush and media is looped', function () {
-    let triggerSpy: sinon.SinonSpy;
-    let bufferController: BufferController;
-
-    function createMediaMock(options: {
-      loop: boolean;
-      currentTime: number;
-    }): HTMLMediaElement {
-      return {
-        readyState: 4,
-        seeking: false,
-        currentTime: options.currentTime,
-        loop: options.loop,
-        buffered: new TimeRangesMock([0, options.currentTime + 10]),
-        addEventListener: sinon.stub(),
-        removeEventListener: sinon.stub(),
-      } as unknown as HTMLMediaElement;
-    }
-
-    function createFragment(
-      sn: number,
-      level: number,
-      start: number,
-      options?: { partial?: boolean },
-    ): MediaFragment {
-      const frag = new Fragment(PlaylistLevelType.MAIN, `frag-${sn}.ts`);
-      frag.sn = sn;
-      frag.level = level;
-      frag.setStart(start);
-      frag.duration = 10;
-      frag.setElementaryStreamInfo(
-        ElementaryStreamTypes.VIDEO,
-        start,
-        start + 10,
-        start,
-        start + 10,
-        options?.partial ?? false,
-      );
-      return frag as MediaFragment;
-    }
-
-    function getBufferFlushingCalls() {
-      return triggerSpy
-        .getCalls()
-        .filter((call) => call.args[0] === Events.BUFFER_FLUSHING);
-    }
-
-    beforeEach(function () {
-      triggerSpy = sinon.spy(hls, 'trigger');
-      bufferController = hls['bufferController'] as BufferController;
-    });
-
-    afterEach(function () {
-      triggerSpy.restore();
-    });
-
-    function setupLevelDetails(fragments: MediaFragment[]) {
-      const details = new LevelDetails('');
-      details.fragments = fragments;
-      details.startSN = fragments[0]?.sn as number;
-      details.endSN = fragments[fragments.length - 1]?.sn as number;
-      bufferController['details'] = details;
-    }
-
-    function attachMediaAndStubTracker(
-      media: HTMLMediaElement,
-      frag: MediaFragment,
-    ) {
-      hls.trigger(Events.MEDIA_ATTACHED, { media });
-      // Set media directly on buffer-controller to avoid MEDIA_ATTACHING
-      // side effects (MediaSource creation) that leak into other tests.
-      bufferController['media'] = media;
-      // Set up a mock source buffer so flushBackBuffer can iterate and flush
-      const mockSourceBuffer = {
-        buffered: media.buffered,
-        updating: false,
-        addEventListener: sinon.stub(),
-        removeEventListener: sinon.stub(),
-        remove: sinon.stub(),
-      };
-      bufferController['sourceBuffers'] = [
-        ['video', mockSourceBuffer as any],
-        [null, null],
-      ];
-      bufferController['tracks'] = {
-        video: { buffer: mockSourceBuffer },
-      } as any;
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag);
-    }
-
-    it('should flush up to the start of fragPlaying on level upgrade', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-      const newFrag = createFragment(2, 2, 20);
-
-      setupLevelDetails([frag0, frag1, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      const flushCalls = getBufferFlushingCalls();
-      expect(flushCalls).to.have.length(1);
-      expect(flushCalls[0].args[1]).to.deep.include({
-        startOffset: 0,
-        endOffset: 19.75,
-      });
-    });
-
-    it('should trigger BUFFER_FLUSHING on level upgrade when loopBackBufferFlush is unset and media.loop is true', function () {
-      hls.config.loopBackBufferFlush = undefined;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-      const newFrag = createFragment(2, 2, 20);
-
-      setupLevelDetails([frag0, frag1, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      const flushCalls = getBufferFlushingCalls();
-      expect(flushCalls).to.have.length(1);
-      expect(flushCalls[0].args[1]).to.deep.include({
-        startOffset: 0,
-        endOffset: 19.75,
-      });
-    });
-
-    it('should not trigger BUFFER_FLUSHING when loopBackBufferFlush is unset and media.loop is false', function () {
-      hls.config.loopBackBufferFlush = undefined;
-      const media = createMediaMock({ loop: false, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const newFrag = createFragment(2, 2, 20);
-
-      setupLevelDetails([frag0, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-
-    it('should not trigger BUFFER_FLUSHING when loopBackBufferFlush is disabled', function () {
-      hls.config.loopBackBufferFlush = false;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const newFrag = createFragment(2, 2, 20);
-
-      setupLevelDetails([frag0, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-
-    it('should not trigger BUFFER_FLUSHING when media.loop is false', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: false, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const newFrag = createFragment(2, 2, 20);
-
-      setupLevelDetails([frag0, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-
-    it('should not trigger BUFFER_FLUSHING when level has not changed', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 15 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-
-      setupLevelDetails([frag0, frag1]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag1);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-
-    it('should not trigger BUFFER_FLUSHING when fragPlaying is the first fragment', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 5 });
-      const frag0 = createFragment(0, 0, 0);
-      const newFrag0 = createFragment(0, 2, 0);
-
-      setupLevelDetails([frag0]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      // Replace level details with the new level's fragment at position 0
-      setupLevelDetails([newFrag0]);
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag0);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-
-    it('should not trigger BUFFER_FLUSHING twice for the same level upgrade', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-      const frag2 = createFragment(2, 2, 20);
-      const frag3 = createFragment(3, 2, 30);
-
-      setupLevelDetails([frag0, frag1, frag2, frag3]);
-
-      // Level 0→2: should flush
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag2);
-      streamController.tick();
-      expect(getBufferFlushingCalls()).to.have.length(1);
-
-      // Still level 2, no level change: should not flush again
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag3);
-      streamController.tick();
-      expect(getBufferFlushingCalls()).to.have.length(1);
-    });
-
-    it('should trigger BUFFER_FLUSHING again after level downgrade then upgrade', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-      const frag2 = createFragment(2, 2, 20);
-      const frag3 = createFragment(3, 1, 30);
-      const frag4 = createFragment(4, 2, 40);
-
-      setupLevelDetails([frag0, frag1, frag2, frag3, frag4]);
-
-      // Level 0→2: first flush
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag2);
-      streamController.tick();
-      expect(getBufferFlushingCalls()).to.have.length(1);
-
-      // Level 2→1: downgrade, no flush
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag3);
-      streamController.tick();
-      expect(getBufferFlushingCalls()).to.have.length(1);
-
-      // Level 1→2: upgrade again, should flush
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(frag4);
-      streamController.tick();
-
-      const flushCalls = getBufferFlushingCalls();
-      expect(flushCalls).to.have.length(2);
-      expect(flushCalls[0].args[1]).to.deep.include({
-        startOffset: 0,
-        endOffset: 19.75,
-      });
-      // Second flush: frag4 is independent (start=40)
-      expect(flushCalls[1].args[1]).to.deep.include({
-        startOffset: 0,
-        endOffset: 39.75,
-      });
-    });
-
-    it('should not trigger BUFFER_FLUSHING when playing fragment is partial', function () {
-      hls.config.loopBackBufferFlush = true;
-      const media = createMediaMock({ loop: true, currentTime: 25 });
-      const frag0 = createFragment(0, 0, 0);
-      const frag1 = createFragment(1, 0, 10);
-      const newFrag = createFragment(2, 2, 20, { partial: true });
-
-      setupLevelDetails([frag0, frag1, newFrag]);
-      attachMediaAndStubTracker(media, frag0);
-      streamController.tick();
-      fragmentTracker.getAppendedFrag = sinon.stub().returns(newFrag);
-      streamController.tick();
-
-      expect(getBufferFlushingCalls()).to.have.length(0);
-    });
-  });
-
-  describe('abortCurrentFrag override', function () {
-    it('should clear backtrackFragment and call super', function () {
-      const mockFrag = new Fragment(PlaylistLevelType.MAIN, 'test.ts');
-      mockFrag.abortRequests = sinon.stub();
-      streamController['fragCurrent'] = mockFrag;
-      streamController['backtrackFragment'] = new Fragment(
-        PlaylistLevelType.MAIN,
-        'backtrack.ts',
-      );
-      streamController['state'] = State.FRAG_LOADING;
-
-      streamController['abortCurrentFrag']();
-
-      expect(streamController['backtrackFragment']).to.be.undefined;
-      expect(streamController['fragCurrent']).to.be.null;
-      expect(streamController['state']).to.equal(State.IDLE);
     });
   });
 });

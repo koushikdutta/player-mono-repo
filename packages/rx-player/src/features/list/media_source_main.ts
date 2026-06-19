@@ -1,5 +1,3 @@
-import initializeCoreEntry from "../../core/entry";
-import { MonoThreadCoreInterface } from "../../main_thread/core_interface/monothread";
 import MediaSourceContentInitializer from "../../main_thread/init/media_source_content_initializer";
 import type { IFeaturesObject } from "../types";
 
@@ -8,11 +6,7 @@ import type { IFeaturesObject } from "../types";
  * @param {Object} features
  */
 function addMediaSourceMainFeature(features: IFeaturesObject): void {
-  features.monothread = {
-    init: MediaSourceContentInitializer,
-    coreInterface: MonoThreadCoreInterface,
-    initializeCoreEntry,
-  };
+  features.mainThreadMediaSourceInit = MediaSourceContentInitializer;
 }
 
 export { addMediaSourceMainFeature as MEDIA_SOURCE_MAIN };

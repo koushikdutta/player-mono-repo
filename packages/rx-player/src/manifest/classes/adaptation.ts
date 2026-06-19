@@ -171,10 +171,7 @@ export default class Adaptation implements IAdaptationMetadata {
         const reprObject: IRepresentationFilterRepresentation = {
           id: representation.id,
           bitrate: representation.bitrate,
-          codecs:
-            representation.chosenCodec !== undefined
-              ? [representation.chosenCodec]
-              : representation.baseCodecs,
+          codecs: representation.codecs,
           height: representation.height,
           width: representation.width,
           frameRate: representation.frameRate,

@@ -1,4 +1,4 @@
-import { config as chaiConfig, expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import AudioStreamController from '../../../src/controller/audio-stream-controller';
@@ -31,8 +31,9 @@ import type {
   MediaPlaylist,
 } from '../../../src/types/media-playlist';
 
-use(sinonChai);
-chaiConfig.truncateThreshold = 0;
+chai.use(sinonChai);
+chai.config.truncateThreshold = 0;
+const expect = chai.expect;
 
 type HlsTestable = Omit<Hls, 'networkControllers' | 'coreComponents'> & {
   coreComponents: ComponentAPI[];
@@ -154,28 +155,6 @@ describe('LevelHelper Tests', function () {
         oldParts[5],
         newParts[2],
       );
-    });
-
-    it('does not read beyond the old parts array', function () {
-      const oldFrags = generatePlaylist([1]).fragments;
-      const attr = new AttrList('DURATION=1');
-      const oldParts: Part[] = [new Part(attr, oldFrags[0], '', 0)];
-      const newParts: Part[] = [new Part(attr, oldFrags[0], '', 0)];
-
-      const guardedOldParts = new Proxy(oldParts, {
-        get(target, property, receiver) {
-          if (property === String(target.length)) {
-            throw new Error('Out-of-bounds part access');
-          }
-          return Reflect.get(target, property, receiver);
-        },
-      });
-
-      const intersectionFn = sinon.spy();
-      expect(() =>
-        mapPartIntersection(guardedOldParts, newParts, intersectionFn),
-      ).not.to.throw();
-      expect(intersectionFn).to.have.been.calledOnce;
     });
   });
 
@@ -1149,169 +1128,6 @@ fileSequence18.ts`;
       });
     });
 
-    it('handles delta Playlist updates when EXT-X-SKIP is declared before EXT-X-MEDIA-SEQUENCE', function () {
-      const playlist = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-MEDIA-SEQUENCE:100
-#EXTINF:6,
-fileSequence100.ts
-#EXTINF:6,
-fileSequence101.ts
-#EXTINF:6,
-fileSequence102.ts
-#EXTINF:6,
-fileSequence103.ts
-#EXTINF:6,
-fileSequence104.ts
-#EXTINF:6,
-fileSequence105.ts
-#EXTINF:6,
-fileSequence106.ts
-#EXTINF:6,
-fileSequence107.ts
-#EXTINF:6,
-fileSequence108.ts
-#EXTINF:6,
-fileSequence109.ts`;
-      const deltaUpdate1 = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-SKIP:SKIPPED-SEGMENTS=3
-#EXT-X-MEDIA-SEQUENCE:100
-#EXTINF:6,
-fileSequence103.ts
-#EXTINF:6,
-fileSequence104.ts
-#EXTINF:6,
-fileSequence105.ts
-#EXTINF:6,
-fileSequence106.ts
-#EXTINF:6,
-fileSequence107.ts
-#EXTINF:6,
-fileSequence108.ts
-#EXTINF:6,
-fileSequence109.ts
-#EXTINF:6,
-fileSequence110.ts`;
-      const deltaUpdate2 = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-SKIP:SKIPPED-SEGMENTS=3
-#EXT-X-MEDIA-SEQUENCE:102
-#EXTINF:6,
-fileSequence105.ts
-#EXTINF:6,
-fileSequence106.ts
-#EXTINF:6,
-fileSequence107.ts
-#EXTINF:6,
-fileSequence108.ts
-#EXTINF:6,
-fileSequence109.ts
-#EXTINF:6,
-fileSequence110.ts
-#EXTINF:6,
-fileSequence111.ts
-#EXTINF:6,
-fileSequence112.ts`;
-      const details1 = parseLevelPlaylist(playlist);
-      const details2 = parseLevelPlaylist(deltaUpdate1);
-      const details3 = parseLevelPlaylist(deltaUpdate2);
-
-      expect(details2.playlistParsingError, 'details2 parsing error').to.be
-        .null;
-      expect(details2, 'details2 before merging').to.include({
-        live: true,
-        skippedSegments: 3,
-        startSN: 100,
-        endSN: 110,
-      });
-      expect(details2.fragments, 'details2 parsed fragments').to.have.lengthOf(
-        11,
-      );
-      expect(details2.fragments[0]).to.equal(null);
-      expect(details2.fragments[2]).to.equal(null);
-      expect(details2.fragments[3]?.sn).to.equal(103);
-
-      mergeDetails(details1, details2, logger);
-      expect(details2, 'details2 merged with details1').to.include({
-        deltaUpdateFailed: false,
-        startSN: 100,
-        endSN: 110,
-      });
-      expect(details2.playlistParsingError).to.be.null;
-      details2.fragments.forEach((frag, i) => {
-        expect(frag, `details2.fragments[${i}]`).to.not.equal(null);
-        expect(frag.sn, `details2.fragments[${i}].sn`).to.equal(100 + i);
-        expect(frag.relurl, `details2.fragments[${i}].relurl`).to.equal(
-          `fileSequence${100 + i}.ts`,
-        );
-      });
-
-      mergeDetails(details2, details3, logger);
-      expect(details3, 'details3 merged with details2').to.include({
-        deltaUpdateFailed: false,
-        startSN: 102,
-        endSN: 112,
-      });
-      expect(details3.playlistParsingError).to.be.null;
-      details3.fragments.forEach((frag, i) => {
-        expect(frag, `details3.fragments[${i}]`).to.not.equal(null);
-        expect(frag.sn, `details3.fragments[${i}].sn`).to.equal(102 + i);
-        expect(frag.relurl, `details3.fragments[${i}].relurl`).to.equal(
-          `fileSequence${102 + i}.ts`,
-        );
-      });
-    });
-
-    it('detects media sequence mismatch on delta updates when EXT-X-SKIP is declared before EXT-X-MEDIA-SEQUENCE', function () {
-      const playlist = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-MEDIA-SEQUENCE:100
-#EXTINF:6,
-fileSequence100.ts
-#EXTINF:6,
-fileSequence101.ts
-#EXTINF:6,
-fileSequence102.ts
-#EXTINF:6,
-fileSequence103.ts
-#EXTINF:6,
-fileSequence104.ts
-#EXTINF:6,
-fileSequence105.ts`;
-      // The sequence numbering of this delta update does not match the
-      // previous playlist (fileSequence104 was at 104, now at 105)
-      const deltaUpdate = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-SKIP:SKIPPED-SEGMENTS=3
-#EXT-X-MEDIA-SEQUENCE:102
-#EXTINF:6,
-fileSequence104.ts
-#EXTINF:6,
-fileSequence105.ts
-#EXTINF:6,
-fileSequence106.ts`;
-      const details1 = parseLevelPlaylist(playlist);
-      const details2 = parseLevelPlaylist(deltaUpdate);
-
-      expect(details2.playlistParsingError, 'details2 parsing error').to.be
-        .null;
-      mergeDetails(details1, details2, logger);
-      expect(details2.playlistParsingError?.message).to.match(
-        /^media sequence mismatch 105:/,
-      );
-    });
-
     it('does not add more sliding when LevelDetails arguments are the same object', function () {
       const playlist = `#EXTM3U
 #EXT-X-TARGETDURATION:6
@@ -1679,7 +1495,6 @@ audio_5441.m4s`;
       hls.trigger(Events.MANIFEST_PARSED, {
         levels: [levelInfo],
         audioTracks: [trackInfo],
-        iframeVariants: [],
         subtitleTracks: [],
         sessionData: null,
         sessionKeys: null,
@@ -1703,7 +1518,7 @@ audio_5441.m4s`;
         level: 0,
         id: 0,
         stats: new LoadStats(),
-        networkDetails: new Response('ok'),
+        networkDetails: {},
         deliveryDirectives: null,
       });
     }
@@ -1715,7 +1530,7 @@ audio_5441.m4s`;
         id: 0,
         groupId: '',
         stats: new LoadStats(),
-        networkDetails: new Response('ok'),
+        networkDetails: {},
         deliveryDirectives: null,
       });
     }
@@ -2086,149 +1901,6 @@ video_5432.m4s?t=2`;
     expect(details2.dateRanges.D3?.tagAnchor, 'D3?.tagAnchor').to.include({
       sn: 6,
     });
-  });
-
-  it('correctly merges I-FRAMES-ONLY delta playlist updates after segments have been parsed', function () {
-    const playlist1 = `#EXTM3U
-#EXT-X-TARGETDURATION:4
-#EXT-X-MEDIA-SEQUENCE:119183650
-#EXT-X-VERSION:5
-#EXT-X-PART-INF:PART-TARGET=1.10000
-#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=3.00000,CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=24,HOLD-BACK=12
-#EXT-X-I-FRAMES-ONLY
-#EXT-X-MAP:URI="20260408T080505.m4i"
-#EXT-X-KEY:METHOD=NONE
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:36.125Z
-#EXTINF:4.000,
-20260408T181636.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:40.125Z
-#EXTINF:4.000,
-20260408T181640.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:44.125Z
-#EXTINF:4.000,
-20260408T181644.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:48.125Z
-#EXTINF:4.000,
-20260408T181648.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:52.125Z
-#EXTINF:4.000,
-20260408T181652.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:16:56.125Z
-#EXTINF:4.000,
-20260408T181656.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:00.125Z
-#EXTINF:4.000,
-20260408T181700.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:04.125Z
-#EXTINF:4.000,
-20260408T181704.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:08.125Z
-#EXTINF:4.000,
-20260408T181708.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:12.125Z
-#EXTINF:4.000,
-20260408T181712.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:16.125Z
-#EXTINF:4.000,
-20260408T181716.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:20.125Z
-#EXTINF:4.000,
-20260408T181720.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:24.125Z
-#EXTINF:4.000,
-20260408T181724.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:28.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.1.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.2.m4v"
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.3.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.4.m4v"
-#EXTINF:4.000,
-20260408T181728.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:32.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.1.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.2.m4v"
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.3.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.4.m4v"
-#EXTINF:4.000,
-20260408T181732.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:36.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181736.1.m4v",INDEPENDENT=YES
-#EXT-X-PRELOAD-HINT:TYPE=PART,URI="20260408T181736.2.m4v"`;
-    // Media sequence increased by one but two segments removed.
-    const playlist2 = `#EXTM3U
-#EXT-X-TARGETDURATION:4
-#EXT-X-MEDIA-SEQUENCE:119183650
-#EXT-X-VERSION:9
-#EXT-X-PART-INF:PART-TARGET=1.10000
-#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=3.00000,CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL=24,HOLD-BACK=12
-#EXT-X-I-FRAMES-ONLY
-#EXT-X-SKIP:SKIPPED-SEGMENTS=8
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:08.125Z
-#EXTINF:4.000,
-20260408T181708.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:12.125Z
-#EXTINF:4.000,
-20260408T181712.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:16.125Z
-#EXTINF:4.000,
-20260408T181716.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:20.125Z
-#EXTINF:4.000,
-20260408T181720.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:24.125Z
-#EXTINF:4.000,
-20260408T181724.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:28.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.1.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.2.m4v"
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.3.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181728.4.m4v"
-#EXTINF:4.000,
-20260408T181728.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:32.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.1.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.2.m4v"
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.3.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181732.4.m4v"
-#EXTINF:4.000,
-20260408T181732.m4v
-#EXT-X-PROGRAM-DATE-TIME:2026-04-08T18:17:36.125Z
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181736.1.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181736.2.m4v"
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181736.3.m4v",INDEPENDENT=YES
-#EXT-X-PART:DURATION=1.00000,URI="20260408T181736.4.m4v"
-#EXT-X-PRELOAD-HINT:TYPE=PART,URI="20260408T181740.1.m4v"`;
-
-    const details1 = parseLevelPlaylist(playlist1);
-    const details2 = parseLevelPlaylist(playlist2);
-
-    expect(details1.playlistParsingError).to.be.null;
-    expect(details2.playlistParsingError).to.be.null;
-
-    // First playilst details
-    expect(details1).to.include({
-      startSN: 119183650,
-      endSN: 119183664,
-      totalduration: 61,
-    });
-
-    const loadedFrag = details1.fragments[13]; // SN 119183663, start=52 in old playlist
-    loadedFrag.startPTS = loadedFrag.start; // 52 (13 * 4)
-    loadedFrag.endPTS = loadedFrag.start + loadedFrag.duration; // 56
-
-    // Merge delta playlist
-    details2.reloaded(details1);
-    mergeDetails(details1, details2, logger);
-
-    expect(details2).to.include({
-      startSN: 119183650,
-      endSN: 119183664,
-      totalduration: 64,
-    });
-
-    expect(details2.fragments.map((f) => f.start)).to.deep.eq([
-      0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56,
-    ]);
   });
 
   it('adds and removed dateranges in delta updates with previous details when all previous dateranges are removed', function () {

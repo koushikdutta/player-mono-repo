@@ -1,9 +1,8 @@
 import { describe, beforeEach, afterEach, it, expect, vi } from "vitest";
 import type { IMediaKeySystemAccess } from "../../../../compat/browser_compatibility_types";
-import getEmeApiImplementation from "../../../../compat/eme";
 import type { IKeySystemOption } from "../../../../public_types";
 import assert from "../../../../utils/assert";
-import ContentDecryptor from "../../content_decryptor";
+import type IContentDecryptor from "../../content_decryptor";
 import {
   defaultKSConfig,
   defaultPRRecommendationKSConfig,
@@ -11,40 +10,6 @@ import {
   mockCompat,
   testContentDecryptorError,
 } from "./utils";
-
-const mocks = vi.hoisted(() => {
-  return {
-    // Used to implement every functions that should never be called.
-    neverCalled: vi.fn(),
-    shouldRenewMediaKeySystemAccess: vi.fn(() => false),
-    canReuseMediaKeys: vi.fn(() => true),
-    onEncrypted: vi.fn(),
-    requestMediaKeySystemAccess: vi.fn(),
-    setMediaKeys: vi.fn(),
-    getInitData: vi.fn(),
-    generateKeyRequest: vi.fn(),
-  };
-});
-vi.mock("../../../../compat/should_renew_media_key_system_access", () => ({
-  default: mocks.shouldRenewMediaKeySystemAccess,
-}));
-vi.mock("../../../../compat/can_reuse_media_keys", () => ({
-  default: mocks.canReuseMediaKeys,
-}));
-vi.mock("../../../../compat/eme", () => ({
-  default: () => ({
-    onEncrypted: mocks.onEncrypted,
-    requestMediaKeySystemAccess: mocks.requestMediaKeySystemAccess,
-    setMediaKeys: mocks.setMediaKeys,
-  }),
-  getInitData: mocks.getInitData,
-  generateKeyRequest: mocks.generateKeyRequest,
-  closeSession: vi.fn(),
-  loadSession: vi.fn(),
-}));
-vi.mock("../../set_server_certificate", () => ({
-  default: mocks.neverCalled,
-}));
 
 function requestMediaKeySystemAccessNoMediaKeys(
   keySystem: string,
@@ -96,6 +61,9 @@ async function checkIncompatibleKeySystemsErrorMessage(
   keySystemsConfigs: IKeySystemOption[],
 ): Promise<void> {
   const mediaElement = document.createElement("video");
+  const ContentDecryptor = (await vi.importActual("../../content_decryptor"))
+    .default as typeof IContentDecryptor;
+  const getEmeApiImplementation = (await import("../../../../compat/eme")).default;
 
   const eme = getEmeApiImplementation("auto");
   assert(eme !== null, "Expected to have an EME implementation");
@@ -113,41 +81,44 @@ async function checkIncompatibleKeySystemsErrorMessage(
 }
 
 describe("decrypt - global tests - media key system access", () => {
+  // Used to implement every functions that should never be called.
+  const neverCalledFn = vi.fn();
+
   beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
+    vi.doMock("../../set_server_certificate", () => ({
+      default: neverCalledFn,
+    }));
   });
 
   afterEach(() => {
-    expect(mocks.neverCalled).not.toHaveBeenCalled();
-    mocks.shouldRenewMediaKeySystemAccess.mockReset();
-    mocks.canReuseMediaKeys.mockReset();
-    mocks.onEncrypted.mockReset();
-    mocks.requestMediaKeySystemAccess.mockReset();
-    mocks.setMediaKeys.mockReset();
-    mocks.getInitData.mockReset();
-    mocks.generateKeyRequest.mockReset();
+    expect(neverCalledFn).not.toHaveBeenCalled();
   });
 
   it("should throw if an empty keySystemsConfigs is given", async () => {
-    mockCompat(mocks);
+    mockCompat();
     await checkIncompatibleKeySystemsErrorMessage([]);
   });
 
   it("should throw if given a single incompatible keySystemsConfigs", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
-    const getLicenseFn = mocks.neverCalled;
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
+    const getLicenseFn = neverCalledFn;
     await checkIncompatibleKeySystemsErrorMessage([
       { type: "foo", getLicense: getLicenseFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -155,41 +126,45 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should throw if given multiple incompatible keySystemsConfigs", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     const config = [
-      { type: "foo", getLicense: mocks.neverCalled },
-      { type: "bar", getLicense: mocks.neverCalled },
-      { type: "baz", getLicense: mocks.neverCalled },
+      { type: "foo", getLicense: neverCalledFn },
+      { type: "bar", getLicense: neverCalledFn },
+      { type: "baz", getLicense: neverCalledFn },
     ];
     await checkIncompatibleKeySystemsErrorMessage(config);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(6);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(6);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "bar",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "bar",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       5,
       "baz",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       6,
       "baz",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -197,18 +172,22 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should throw if given a single incompatible keySystemsConfigs", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "foo", getLicense: mocks.neverCalled },
+      { type: "foo", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -216,22 +195,26 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set persistentState value if persistentState is set to "required"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "foo", getLicense: mocks.neverCalled, persistentState: "required" },
+      { type: "foo", getLicense: neverCalledFn, persistentState: "required" },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, persistentState: "required" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -239,26 +222,30 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set persistentState value if persistentState is set to "not-allowed"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         persistentState: "not-allowed",
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, persistentState: "not-allowed" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -266,22 +253,26 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set persistentState value if persistentState is set to "optional"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "foo", getLicense: mocks.neverCalled, persistentState: "optional" },
+      { type: "foo", getLicense: neverCalledFn, persistentState: "optional" },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, persistentState: "optional" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -289,26 +280,30 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set distinctiveIdentifier value if distinctiveIdentifier is set to "required"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         distinctiveIdentifier: "required",
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, distinctiveIdentifier: "required" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -316,26 +311,30 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set distinctiveIdentifier value if distinctiveIdentifier is set to "not-allowed"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         distinctiveIdentifier: "not-allowed",
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, distinctiveIdentifier: "not-allowed" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -343,26 +342,30 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it('should set distinctiveIdentifier value if distinctiveIdentifier is set to "optional"', async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         distinctiveIdentifier: "optional",
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return { ...conf, distinctiveIdentifier: "optional" };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -370,16 +373,20 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should want only persistent sessions if wantedSessionTypes is set to `['persistent-license']`", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["persistent-license"],
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -387,12 +394,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["persistent-license"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -400,16 +407,20 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should want only temporary sessions if wantedSessionTypes is set to `['temporary']`", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["temporary"],
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -417,12 +428,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["temporary"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -430,16 +441,20 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should want both temporary and persistent sessions if wantedSessionTypes is set to `['persistent-license', 'temporary']`", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["persistent-license", "temporary"],
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -447,12 +462,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["persistent-license", "temporary"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -460,8 +475,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should want persistent sessions if persistentLicenseConfig is set", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     const persistentLicenseConfig = {
       save() {
         throw new Error("Should not save.");
@@ -471,9 +490,9 @@ describe("decrypt - global tests - media key system access", () => {
       },
     };
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "foo", getLicense: mocks.neverCalled, persistentLicenseConfig },
+      { type: "foo", getLicense: neverCalledFn, persistentLicenseConfig },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -482,12 +501,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["persistent-license"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -495,8 +514,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should not want persistent sessions if persistentLicenseConfig is set but wantedSessionTypes only wants temporary licenses", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     const persistentLicenseConfig = {
       save() {
         throw new Error("Should not save.");
@@ -508,12 +531,12 @@ describe("decrypt - global tests - media key system access", () => {
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["temporary"],
         persistentLicenseConfig,
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -521,12 +544,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["temporary"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -534,8 +557,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should properly handle persistentLicenseConfig and wantedSessionTypes set to persistent-license", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     const persistentLicenseConfig = {
       save() {
         throw new Error("Should not save.");
@@ -547,12 +574,12 @@ describe("decrypt - global tests - media key system access", () => {
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["persistent-license"],
         persistentLicenseConfig,
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -561,12 +588,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["persistent-license"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -574,8 +601,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should properly handle persistentLicenseConfig and wantedSessionTypes set to both temporary and persistent-license", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     const persistentLicenseConfig = {
       save() {
         throw new Error("Should not save.");
@@ -587,12 +618,12 @@ describe("decrypt - global tests - media key system access", () => {
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
         wantedSessionTypes: ["temporary", "persistent-license"],
         persistentLicenseConfig,
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
 
     const expectedConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map((conf) => {
       return {
@@ -601,12 +632,12 @@ describe("decrypt - global tests - media key system access", () => {
         sessionTypes: ["temporary", "persistent-license"],
       };
     });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       expectedConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(expectedConfig),
@@ -614,18 +645,22 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should do nothing if persistentLicenseConfig is set to null", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "foo", getLicense: mocks.neverCalled },
+      { type: "foo", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -633,21 +668,25 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should do nothing if persistentLicenseConfig is set to undefined", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "foo",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "foo",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "foo",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -655,28 +694,32 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should translate a `clearkey` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "clearkey", getLicense: mocks.neverCalled },
+      { type: "clearkey", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(4);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(4);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "webkit-org.w3.clearkey",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "webkit-org.w3.clearkey",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "org.w3.clearkey",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "org.w3.clearkey",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -684,18 +727,22 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should translate a `widevine` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "widevine", getLicense: mocks.neverCalled },
+      { type: "widevine", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.widevine.alpha",
       defaultWidevineConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.widevine.alpha",
       removeCapabiltiesFromConfig(defaultWidevineConfig),
@@ -703,48 +750,52 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should translate a `playready` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "playready", getLicense: mocks.neverCalled },
+      { type: "playready", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(8);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(8);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.microsoft.playready.recommendation",
       defaultPRRecommendationKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.microsoft.playready.recommendation",
       removeCapabiltiesFromConfig(defaultPRRecommendationKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "com.microsoft.playready",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "com.microsoft.playready",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       5,
       "com.chromecast.playready",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       6,
       "com.chromecast.playready",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       7,
       "com.youtube.playready",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       8,
       "com.youtube.playready",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -752,76 +803,84 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should translate a `fairplay` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "fairplay", getLicense: mocks.neverCalled },
+      { type: "fairplay", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledWith(
       "com.apple.fps.1_0",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledWith(
       "com.apple.fps.1_0",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
   });
 
   it("should translate a multiple keySystems at the same time", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
-      { type: "playready", getLicense: mocks.neverCalled },
-      { type: "clearkey", getLicense: mocks.neverCalled },
+      { type: "playready", getLicense: neverCalledFn },
+      { type: "clearkey", getLicense: neverCalledFn },
     ]);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.microsoft.playready.recommendation",
       defaultPRRecommendationKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.microsoft.playready.recommendation",
       removeCapabiltiesFromConfig(defaultPRRecommendationKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "com.microsoft.playready",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "com.microsoft.playready",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       5,
       "com.chromecast.playready",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       6,
       "com.chromecast.playready",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       9,
       "webkit-org.w3.clearkey",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       10,
       "webkit-org.w3.clearkey",
       removeCapabiltiesFromConfig(defaultKSConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       11,
       "org.w3.clearkey",
       defaultKSConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       12,
       "org.w3.clearkey",
       removeCapabiltiesFromConfig(defaultKSConfig),
@@ -829,8 +888,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should translate a multiple keySystems at the same time with different configs", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "playready",
@@ -842,12 +905,12 @@ describe("decrypt - global tests - media key system access", () => {
             return [];
           },
         },
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
       {
         type: "clearkey",
         distinctiveIdentifier: "required",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
     ]);
     const expectedPRRecommendationPersistentConfig: MediaKeySystemConfiguration[] =
@@ -872,63 +935,63 @@ describe("decrypt - global tests - media key system access", () => {
         return { ...conf, distinctiveIdentifier: "required" };
       },
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.microsoft.playready.recommendation",
       expectedPRRecommendationPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.microsoft.playready.recommendation",
       removeCapabiltiesFromConfig(expectedPRRecommendationPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "com.microsoft.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "com.microsoft.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       5,
       "com.chromecast.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       6,
       "com.chromecast.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       7,
       "com.youtube.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       8,
       "com.youtube.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       9,
       "webkit-org.w3.clearkey",
       expectedIdentifierConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       10,
       "webkit-org.w3.clearkey",
       removeCapabiltiesFromConfig(expectedIdentifierConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       11,
       "org.w3.clearkey",
       expectedIdentifierConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       12,
       "org.w3.clearkey",
       removeCapabiltiesFromConfig(expectedIdentifierConfig),
@@ -936,8 +999,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should set widevine robustnesses for a `com.widevine.alpha` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "com.widevine.alpha",
@@ -949,7 +1016,7 @@ describe("decrypt - global tests - media key system access", () => {
             return [];
           },
         },
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
     ]);
     const expectedPersistentConfig: MediaKeySystemConfiguration[] =
@@ -960,13 +1027,13 @@ describe("decrypt - global tests - media key system access", () => {
           sessionTypes: ["persistent-license"],
         };
       });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.widevine.alpha",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.widevine.alpha",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
@@ -974,8 +1041,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should set playready robustnesses for a `playready` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "playready",
@@ -987,12 +1058,12 @@ describe("decrypt - global tests - media key system access", () => {
             return [];
           },
         },
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
       {
         type: "clearkey",
         distinctiveIdentifier: "required",
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
     ]);
     const expectedPersistentConfig: MediaKeySystemConfiguration[] = defaultKSConfig.map(
@@ -1017,63 +1088,63 @@ describe("decrypt - global tests - media key system access", () => {
         return { ...conf, distinctiveIdentifier: "required" };
       },
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(12);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.microsoft.playready.recommendation",
       expectedRecoPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.microsoft.playready.recommendation",
       removeCapabiltiesFromConfig(expectedRecoPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       3,
       "com.microsoft.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       4,
       "com.microsoft.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       5,
       "com.chromecast.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       6,
       "com.chromecast.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       7,
       "com.youtube.playready",
       expectedPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       8,
       "com.youtube.playready",
       removeCapabiltiesFromConfig(expectedPersistentConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       9,
       "webkit-org.w3.clearkey",
       expectedIdentifierConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       10,
       "webkit-org.w3.clearkey",
       removeCapabiltiesFromConfig(expectedIdentifierConfig),
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       11,
       "org.w3.clearkey",
       expectedIdentifierConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       12,
       "org.w3.clearkey",
       removeCapabiltiesFromConfig(expectedIdentifierConfig),
@@ -1081,8 +1152,12 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should set playready robustnesses for a `com.microsoft.playready.recommendation` keySystem", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => Promise.reject("nope"));
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation(() => Promise.reject("nope"));
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
     await checkIncompatibleKeySystemsErrorMessage([
       {
         type: "com.microsoft.playready.recommendation",
@@ -1094,7 +1169,7 @@ describe("decrypt - global tests - media key system access", () => {
             return [];
           },
         },
-        getLicense: mocks.neverCalled,
+        getLicense: neverCalledFn,
       },
     ]);
     const expectedRecoPersistentConfig: MediaKeySystemConfiguration[] =
@@ -1105,13 +1180,13 @@ describe("decrypt - global tests - media key system access", () => {
           sessionTypes: ["persistent-license"],
         };
       });
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       1,
       "com.microsoft.playready.recommendation",
       expectedRecoPersistentConfig,
     );
-    expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+    expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
       2,
       "com.microsoft.playready.recommendation",
       removeCapabiltiesFromConfig(expectedRecoPersistentConfig),
@@ -1119,14 +1194,19 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should successfully create a MediaKeySystemAccess if given the right configuration", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(
-      (keyType: string, conf: MediaKeySystemConfiguration[]) => {
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation((keyType: string, conf: MediaKeySystemConfiguration[]) => {
         return requestMediaKeySystemAccessNoMediaKeys(keyType, conf);
-      },
-    );
+      });
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
+    const ContentDecryptor = (await vi.importActual("../../content_decryptor"))
+      .default as typeof IContentDecryptor;
+    const getEmeApiImplementation = (await import("../../../../compat/eme")).default;
     return new Promise<void>((res, rej) => {
-      const config = [{ type: "com.widevine.alpha", getLicense: mocks.neverCalled }];
+      const config = [{ type: "com.widevine.alpha", getLicense: neverCalledFn }];
 
       const mediaElement = document.createElement("video");
       const eme = getEmeApiImplementation("auto");
@@ -1136,8 +1216,8 @@ describe("decrypt - global tests - media key system access", () => {
         rej(error);
       });
       setTimeout(() => {
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledWith(
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledWith(
           "com.widevine.alpha",
           defaultWidevineConfig,
         );
@@ -1147,19 +1227,24 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should successfully create a MediaKeySystemAccess if given multiple configurations where one works", async () => {
-    mockCompat(mocks);
-    mocks.requestMediaKeySystemAccess.mockImplementation(
-      (keyType: string, conf: MediaKeySystemConfiguration[]) => {
+    const mockRequestMediaKeySystemAccess = vi
+      .fn()
+      .mockImplementation((keyType: string, conf: MediaKeySystemConfiguration[]) => {
         if (keyType === "some-other-working-key-system") {
           return requestMediaKeySystemAccessNoMediaKeys(keyType, conf);
         }
         return Promise.reject("nope");
-      },
-    );
+      });
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
+    const ContentDecryptor = (await vi.importActual("../../content_decryptor"))
+      .default as typeof IContentDecryptor;
+    const getEmeApiImplementation = (await import("../../../../compat/eme")).default;
     return new Promise<void>((res, rej) => {
       const config = [
-        { type: "com.widevine.alpha", getLicense: mocks.neverCalled },
-        { type: "some-other-working-key-system", getLicense: mocks.neverCalled },
+        { type: "com.widevine.alpha", getLicense: neverCalledFn },
+        { type: "some-other-working-key-system", getLicense: neverCalledFn },
       ];
 
       const mediaElement = document.createElement("video");
@@ -1170,18 +1255,18 @@ describe("decrypt - global tests - media key system access", () => {
         rej(error);
       });
       setTimeout(() => {
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(3);
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(3);
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
           1,
           "com.widevine.alpha",
           defaultWidevineConfig,
         );
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
           2,
           "com.widevine.alpha",
           removeCapabiltiesFromConfig(defaultWidevineConfig),
         );
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
           3,
           "some-other-working-key-system",
           defaultKSConfig,
@@ -1192,23 +1277,28 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should not continue to check if the ContentDecryptor is disposed from", async () => {
-    mockCompat(mocks);
-    let contentDecryptor: ContentDecryptor | null = null;
+    let contentDecryptor: IContentDecryptor | null = null;
     let rmksHasBeenCalled = false;
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => {
+    const mockRequestMediaKeySystemAccess = vi.fn().mockImplementation(() => {
       return Promise.resolve().then(() => {
         rmksHasBeenCalled = true;
-        contentDecryptor?.dispose(undefined);
+        contentDecryptor?.dispose();
         return Promise.reject("nope");
       });
     });
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
+    const ContentDecryptor = (await vi.importActual("../../content_decryptor"))
+      .default as typeof IContentDecryptor;
+    const getEmeApiImplementation = (await import("../../../../compat/eme")).default;
     return new Promise<void>((res, rej) => {
       const mediaElement = document.createElement("video");
 
       const config = [
-        { type: "foo", getLicense: mocks.neverCalled },
-        { type: "bar", getLicense: mocks.neverCalled },
-        { type: "baz", getLicense: mocks.neverCalled },
+        { type: "foo", getLicense: neverCalledFn },
+        { type: "bar", getLicense: neverCalledFn },
+        { type: "baz", getLicense: neverCalledFn },
       ];
       const eme = getEmeApiImplementation("auto");
       assert(eme !== null, "Expected to have an EME implementation");
@@ -1218,8 +1308,8 @@ describe("decrypt - global tests - media key system access", () => {
       });
       setTimeout(() => {
         expect(rmksHasBeenCalled).toEqual(true);
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
-        expect(mocks.requestMediaKeySystemAccess).toHaveBeenNthCalledWith(
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenCalledTimes(1);
+        expect(mockRequestMediaKeySystemAccess).toHaveBeenNthCalledWith(
           1,
           "foo",
           defaultKSConfig,
@@ -1230,16 +1320,21 @@ describe("decrypt - global tests - media key system access", () => {
   });
 
   it("should trigger error even if requestMediaKeySystemAccess throws", async () => {
-    mockCompat(mocks);
     let rmksHasBeenCalled = false;
-    mocks.requestMediaKeySystemAccess.mockImplementation(() => {
+    const mockRequestMediaKeySystemAccess = vi.fn().mockImplementation(() => {
       rmksHasBeenCalled = true;
       throw new Error("nope");
     });
+    mockCompat({
+      requestMediaKeySystemAccess: mockRequestMediaKeySystemAccess,
+    });
+    const ContentDecryptor = (await vi.importActual("../../content_decryptor"))
+      .default as typeof IContentDecryptor;
+    const getEmeApiImplementation = (await import("../../../../compat/eme")).default;
     return new Promise<void>((res, rej) => {
       const mediaElement = document.createElement("video");
 
-      const config = [{ type: "foo", getLicense: mocks.neverCalled }];
+      const config = [{ type: "foo", getLicense: neverCalledFn }];
       const eme = getEmeApiImplementation("auto");
       assert(eme !== null, "Expected to have an EME implementation");
       const contentDecryptor = new ContentDecryptor(eme, mediaElement, config);

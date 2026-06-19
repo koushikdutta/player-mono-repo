@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import { Events } from '../../../src/events';
@@ -17,7 +17,8 @@ import type {
   MediaPlaylist,
 } from '../../../src/types/media-playlist';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 function levelDetailsWithDuration(duration: number) {
   const details = new LevelDetails('');
@@ -246,7 +247,7 @@ function loadAndBufferFragment(
       frag,
       part: null,
       stats: frag.stats,
-      id: frag.type,
+      id: 'video',
     },
   );
 }

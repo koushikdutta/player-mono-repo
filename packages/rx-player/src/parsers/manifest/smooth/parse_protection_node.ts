@@ -17,7 +17,6 @@
 import { base64ToBytes } from "../../../utils/base64";
 import { concat } from "../../../utils/byte_parsing";
 import { hexToBytes } from "../../../utils/string_parsing";
-import type { ITNode } from "../../../utils/xml-parser";
 import { getPlayReadyKIDFromPrivateData } from "../../containers/isobmff";
 
 export interface IKeySystem {
@@ -45,35 +44,28 @@ function createWidevineKeySystem(keyIdBytes: Uint8Array): IKeySystem[] {
 
 /**
  * Parse "Protection" Node, which contains DRM information
- * @param {Object} protectionNode
+ * @param {Element} protectionNode
  * @returns {Object}
  */
 export default function parseProtectionNode(
-  protectionNode: ITNode,
+  protectionNode: Element,
   keySystemCreator: (keyId: Uint8Array) => IKeySystem[] = createWidevineKeySystem,
 ): IContentProtectionSmooth {
-  let header;
-  for (const subNode of protectionNode.children) {
-    if (typeof subNode === "string") {
-      continue;
-    }
-    if (subNode.tagName === "ProtectionHeader") {
-      header = subNode;
-      break;
-    }
-  }
-  if (header === undefined) {
+  if (
+    protectionNode.firstElementChild === null ||
+    protectionNode.firstElementChild.nodeName !== "ProtectionHeader"
+  ) {
     throw new Error("Protection should have ProtectionHeader child");
   }
-
+  const header = protectionNode.firstElementChild;
   const privateData = base64ToBytes(
-    typeof header.children[0] === "string" ? header.children[0] : "",
+    header.textContent === null ? "" : header.textContent,
   );
   const keyIdHex = getPlayReadyKIDFromPrivateData(privateData);
   const keyIdBytes = hexToBytes(keyIdHex);
 
   // remove possible braces
-  const systemIdAttr = header.attributes.SystemID ?? null;
+  const systemIdAttr = header.getAttribute("SystemID");
   const systemId = (systemIdAttr !== null ? systemIdAttr : "")
     .toLowerCase()
     .replace(/\{|\}/g, "");

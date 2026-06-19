@@ -71,9 +71,6 @@ import TrackDispatcher from "./track_dispatcher";
  * @class TracksStore
  */
 export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
-  /** Track types for which the current runtime can create dispatchers. */
-  private _handledTrackTypes: Record<ITrackType, boolean>;
-
   /**
    * Store track selection information, per Period.
    * Sorted by Period's start time ascending
@@ -116,7 +113,6 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
   constructor(args: {
     preferTrickModeTracks: boolean;
     defaultAudioTrackSwitchingMode: IAudioTrackSwitchingMode | undefined;
-    handledTrackTypes: Record<ITrackType, boolean>;
     onTracksNotPlayableForType: {
       audio: "error" | "continue";
       video: "error" | "continue";
@@ -124,7 +120,6 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
     };
   }) {
     super();
-    this._handledTrackTypes = args.handledTrackTypes;
     this._storedPeriodInfo = [];
     this._isDisposed = false;
     this._cachedPeriodInfo = new WeakMap();
@@ -234,7 +229,6 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
 
     // We assume that they are always sorted chronologically
     // In dev mode, perform a runtime check that this is the case
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
     if ((__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.DEV as number)) {
       for (let i = 1; i < periods.length; i++) {
         assert(periods[i - 1].start <= periods[i].start);
@@ -493,7 +487,7 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
         bufferType,
         periodId: period.id,
       });
-      periodObj[bufferType].dispatcher.dispose("TrackDispatcher double add issue");
+      periodObj[bufferType].dispatcher.dispose();
     }
 
     const dispatcher = new TrackDispatcher(adaptationRef);
@@ -763,7 +757,7 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
       return;
     }
 
-    choiceItem.dispatcher.dispose("TrackDispatcher reference removal");
+    choiceItem.dispatcher.dispose();
     choiceItem.dispatcher = null;
     if (isPeriodItemRemovable(periodObj)) {
       this._removePeriodObject(periodIndex);
@@ -841,11 +835,11 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
     log.debug("Track", "Resetting Period Objects");
     for (let i = this._storedPeriodInfo.length - 1; i >= 0; i--) {
       const storedObj = this._storedPeriodInfo[i];
-      storedObj.audio.dispatcher?.dispose("TrackDispatcher reset");
+      storedObj.audio.dispatcher?.dispose();
       storedObj.audio.dispatcher = null;
-      storedObj.video.dispatcher?.dispose("TrackDispatcher reset");
+      storedObj.video.dispatcher?.dispose();
       storedObj.video.dispatcher = null;
-      storedObj.text.dispatcher?.dispose("TrackDispatcher reset");
+      storedObj.text.dispatcher?.dispose();
       storedObj.text.dispatcher = null;
       if (!storedObj.inManifest) {
         this._removePeriodObject(i);
@@ -1159,7 +1153,7 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
    * Period.
    *
    * Returns `null` is the the current audio track is disabled or not
-   * set yet.
+   * set yet.a pas bcp de marge de manoeuvre j'ai l'impression
    *
    * Returns `undefined` if the given Period's id is not currently found in the
    * `TracksStore`. The cause being most probably that the corresponding
@@ -1641,25 +1635,9 @@ export default class TracksStore extends EventEmitter<ITracksStoreEvents> {
   private _shouldAdvertisePeriod(periodObj: ITSPeriodObject): boolean {
     return (
       !periodObj.isPeriodAdvertised &&
-      this._isPeriodTypeReadyForAdvertisement(periodObj, "text") &&
-      this._isPeriodTypeReadyForAdvertisement(periodObj, "video") &&
-      this._isPeriodTypeReadyForAdvertisement(periodObj, "audio")
-    );
-  }
-
-  /**
-   * Returns `true` if the given type is ready for Period advertisement.
-   *
-   * We only wait for dispatchers that can actually be created in the current
-   * runtime. Types disabled through feature selection or media element
-   * capabilities should not keep the Period hidden forever.
-   */
-  private _isPeriodTypeReadyForAdvertisement(
-    periodObj: ITSPeriodObject,
-    bufferType: ITrackType,
-  ): boolean {
-    return (
-      !this._handledTrackTypes[bufferType] || periodObj[bufferType].dispatcher !== null
+      periodObj.text.dispatcher !== null &&
+      periodObj.video.dispatcher !== null &&
+      periodObj.audio.dispatcher !== null
     );
   }
 }

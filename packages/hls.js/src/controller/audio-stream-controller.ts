@@ -7,16 +7,18 @@ import { ErrorDetails } from '../errors';
 import { Events } from '../events';
 import { ElementaryStreamTypes, isMediaFragment } from '../loader/fragment';
 import { Level } from '../types/level';
-import { LoaderContextType, PlaylistLevelType } from '../types/loader';
+import { PlaylistContextType, PlaylistLevelType } from '../types/loader';
 import { ChunkMetadata } from '../types/transmuxer';
-import { alignStream } from '../utils/discontinuities';
+import {
+  alignDiscontinuities,
+  alignMediaPlaylistByPDT,
+} from '../utils/discontinuities';
 import {
   audioMatchPredicate,
   matchesOption,
   useAlternateAudio,
 } from '../utils/rendition-helper';
 import type { FragmentTracker } from './fragment-tracker';
-import type { Bufferable } from '../hls';
 import type Hls from '../hls';
 import type { Fragment, MediaFragment, Part } from '../loader/fragment';
 import type KeyLoader from '../loader/key-loader';
@@ -44,7 +46,6 @@ import type {
 import type { MediaPlaylist } from '../types/media-playlist';
 import type { TrackSet } from '../types/track';
 import type { TransmuxerResult } from '../types/transmuxer';
-import type { BufferInfo } from '../utils/buffer-helper';
 
 const TICK_INTERVAL = 100; // how often to tick in ms
 
@@ -63,9 +64,8 @@ class AudioStreamController
   private mainFragLoading: FragLoadingData | null = null;
   private audioOnly: boolean = false;
   private bufferedTrack: MediaPlaylist | null = null;
-  private switchingTrack: AudioTrackSwitchingData | null = null;
+  private switchingTrack: MediaPlaylist | null = null;
   private trackId: number = -1;
-  private nextTrackId: number = -1;
   private waitingData: WaitingForPTSData | null = null;
   private mainDetails: LevelDetails | null = null;
   private flushing: boolean = false;
@@ -140,14 +140,16 @@ class AudioStreamController
   }
 
   // INIT_PTS_FOUND is triggered when the video track parsed in the stream-controller has a new PTS value
-  onInitPtsFound(event: Events.INIT_PTS_FOUND, data: InitPTSFoundData) {
-    const { frag, id, initPTS, timescale, trackId, timestampOffsets } = data;
+  onInitPtsFound(
+    event: Events.INIT_PTS_FOUND,
+    { frag, id, initPTS, timescale, trackId }: InitPTSFoundData,
+  ) {
     // Always update the new INIT PTS
     // Can change due level switch
     if (id === PlaylistLevelType.MAIN) {
       const cc = frag.cc;
       const inFlightFrag = this.fragCurrent;
-      this.initPTS = timestampOffsets;
+      this.initPTS[cc] = { baseTime: initPTS, timescale, trackId };
       this.log(
         `InitPTS for cc: ${cc} found from main: ${initPTS / timescale} (${initPTS}/${timescale}) trackId: ${trackId}`,
       );
@@ -175,11 +177,7 @@ class AudioStreamController
   }
 
   protected getLoadPosition(): number {
-    if (
-      !this.startFragRequested &&
-      this.nextLoadPosition >= 0 &&
-      this.switchingTrack?.flushImmediate !== false
-    ) {
+    if (!this.startFragRequested && this.nextLoadPosition >= 0) {
       return this.nextLoadPosition;
     }
     return super.getLoadPosition();
@@ -309,7 +307,6 @@ class AudioStreamController
     }
 
     this.lastCurrentTime = media.currentTime;
-    this.checkFragmentChanged();
   }
 
   private doTickIdle() {
@@ -345,13 +342,20 @@ class AudioStreamController
       return;
     }
 
-    const bufferable = this.getBufferOutput();
+    const bufferable = this.mediaBuffer ? this.mediaBuffer : this.media;
     if (this.bufferFlushed && bufferable) {
       this.bufferFlushed = false;
-      this.afterBufferFlushed(bufferable, ElementaryStreamTypes.AUDIO);
+      this.afterBufferFlushed(
+        bufferable,
+        ElementaryStreamTypes.AUDIO,
+        PlaylistLevelType.AUDIO,
+      );
     }
 
-    const bufferInfo = this.getFwdBufferInfo();
+    const bufferInfo = this.getFwdBufferInfo(
+      bufferable,
+      PlaylistLevelType.AUDIO,
+    );
     if (bufferInfo === null) {
       return;
     }
@@ -368,20 +372,16 @@ class AudioStreamController
     const fragments = trackDetails.fragments;
     const start = fragments[0].start;
     const loadPosition = this.getLoadPosition();
-    const targetBufferTime =
-      this.flushing ||
-      (this.switchingTrack && !this.switchingTrack.flushImmediate)
-        ? loadPosition
-        : bufferInfo.end;
+    const targetBufferTime = this.flushing ? loadPosition : bufferInfo.end;
 
     if (this.switchingTrack && media) {
       const pos = loadPosition;
       // if currentTime (pos) is less than alt audio playlist start time, it means that alt audio is ahead of currentTime
-      if (trackDetails.PTSKnown && pos < start && pos >= this.timelineOffset) {
+      if (trackDetails.PTSKnown && pos < start) {
         // if everything is buffered from pos to start or if audio buffer upfront, let's seek to start
         if (bufferInfo.end > start || bufferInfo.nextStart) {
           this.log(
-            `Alt audio track ahead of main track, seek to start of alt audio track ${pos} -> ${start} + 0.05`,
+            'Alt audio track ahead of main track, seek to start of alt audio track',
           );
           media.currentTime = start + 0.05;
         }
@@ -410,10 +410,6 @@ class AudioStreamController
     }
     if (!frag) {
       this.bufferFlushed = true;
-      return;
-    }
-
-    if (this.exceedsMaxBuffer(bufferInfo, maxBufLen, frag)) {
       return;
     }
 
@@ -492,10 +488,6 @@ class AudioStreamController
     if (altAudio) {
       this.switchingTrack = data;
       // main audio track are handled by stream-controller, just do something if switching to alt audio track
-      if (!data.flushImmediate) {
-        this.nextTrackId = data.id;
-        this.nextLevelSwitch();
-      }
       this.flushAudioIfNeeded(data);
       if (this.state !== State.STOPPED) {
         // switching to audio track, start timer if not already started
@@ -581,7 +573,10 @@ class AudioStreamController
       if (!newDetails.alignedSliding) {
         // Align audio rendition with the "main" playlist on discontinuity change
         // or program-date-time (PDT)
-        alignStream(mainDetails, newDetails, this);
+        alignDiscontinuities(newDetails, mainDetails);
+        if (!newDetails.alignedSliding) {
+          alignMediaPlaylistByPDT(newDetails, mainDetails);
+        }
         sliding = newDetails.fragmentStart;
       }
     }
@@ -663,7 +658,6 @@ class AudioStreamController
         payload.byteLength,
         partIndex,
         partial,
-        frag.duration,
       );
       transmuxer.push(
         payload,
@@ -760,44 +754,18 @@ class AudioStreamController
       return;
     }
     if (isMediaFragment(frag)) {
+      this.fragPrevious = frag;
       const track = this.switchingTrack;
       if (track) {
         this.bufferedTrack = track;
+        this.switchingTrack = null;
+        this.hls.trigger(Events.AUDIO_TRACK_SWITCHED, { ...track });
       }
     }
     this.fragBufferedComplete(frag, part);
     if (this.media) {
       this.tick();
     }
-  }
-
-  public getFwdBufferInfo(): BufferInfo | null {
-    const bufferable = this.getBufferOutput();
-    return super.getFwdBufferInfo(bufferable, PlaylistLevelType.AUDIO);
-  }
-
-  protected getBufferOutput(): Bufferable | null {
-    return this.mediaBuffer ? this.mediaBuffer : this.media;
-  }
-
-  protected checkFragmentChanged() {
-    const previousFrag = this.fragPlaying;
-    const fragChanged = this.checkFragPlaying();
-    if (!fragChanged) {
-      return false;
-    }
-
-    const fragPlaying = this.fragPlaying;
-    const fragPreviousLevel = previousFrag?.level;
-    if (!fragPlaying || fragPlaying.level !== fragPreviousLevel) {
-      if (previousFrag) {
-        this.cleanupBackBuffer();
-      }
-      if (this.switchingTrack) {
-        this.completeAudioSwitch(this.switchingTrack);
-      }
-    }
-    return true;
   }
 
   protected onError(event: Events.ERROR, data: ErrorData) {
@@ -822,7 +790,7 @@ class AudioStreamController
         if (
           !data.levelRetry &&
           this.state === State.WAITING_TRACK &&
-          data.context?.type === LoaderContextType.AUDIO_TRACK
+          data.context?.type === PlaylistContextType.AUDIO_TRACK
         ) {
           this.state = State.IDLE;
         }
@@ -872,9 +840,9 @@ class AudioStreamController
       if (this.state === State.ENDED) {
         this.state = State.IDLE;
       }
-      const mediaBuffer = this.getBufferOutput();
+      const mediaBuffer = this.mediaBuffer || this.media;
       if (mediaBuffer) {
-        this.afterBufferFlushed(mediaBuffer, type);
+        this.afterBufferFlushed(mediaBuffer, type, PlaylistLevelType.AUDIO);
         this.tick();
       }
     }
@@ -898,25 +866,12 @@ class AudioStreamController
     // If we are, subsequently check if the currently loading fragment (fragCurrent) has changed.
     if (this.fragContextChanged(frag) || !details) {
       this.fragmentTracker.removeFragment(frag);
-      if (initSegment?.tracks) {
-        this.resetTransmuxer();
-      }
       return;
     }
 
     this.state = State.PARSING;
-    if (audio && this.switchingTrack && !this.switchingTrack.flushImmediate) {
-      const { config } = this;
-      const bufferFlushDelay = config.nextAudioTrackBufferFlushForwardOffset;
-      const startOffset = Math.max(
-        this.getLoadPosition() + bufferFlushDelay,
-        frag.start,
-      );
-      super.flushMainBuffer(
-        startOffset,
-        Number.POSITIVE_INFINITY,
-        PlaylistLevelType.AUDIO,
-      );
+    if (this.switchingTrack && audio) {
+      this.completeAudioSwitch(this.switchingTrack);
     }
 
     if (initSegment?.tracks) {
@@ -1011,7 +966,7 @@ class AudioStreamController
       `Init audio buffer, container:${track.container}, codecs[level/parsed]=[${variantAudioCodecs}/${track.codec}]`,
     );
     // SourceBuffer will use track.levelCodec if defined
-    if (variantAudioCodecs?.split(',').length === 1) {
+    if (variantAudioCodecs && variantAudioCodecs.split(',').length === 1) {
       track.levelCodec = variantAudioCodecs;
     }
     this.hls.trigger(Events.BUFFER_CODECS, tracks as BufferCodecsData);
@@ -1032,7 +987,7 @@ class AudioStreamController
   }
 
   protected loadFragment(
-    frag: MediaFragment,
+    frag: Fragment,
     track: Level,
     targetBufferTime: number,
   ) {
@@ -1045,7 +1000,9 @@ class AudioStreamController
       fragState === FragmentState.NOT_LOADED ||
       fragState === FragmentState.PARTIAL
     ) {
-      if (track.details?.live && !this.initPTS[frag.cc]) {
+      if (!isMediaFragment(frag)) {
+        this._loadInitSegment(frag, track);
+      } else if (track.details?.live && !this.initPTS[frag.cc]) {
         this.log(
           `Waiting for video PTS in continuity counter ${frag.cc} of live stream before loading audio fragment ${frag.sn} of level ${this.trackId}`,
         );
@@ -1055,7 +1012,7 @@ class AudioStreamController
           mainDetails &&
           mainDetails.fragmentStart !== track.details.fragmentStart
         ) {
-          alignStream(mainDetails, track.details, this);
+          alignMediaPlaylistByPDT(track.details, mainDetails);
         }
       } else {
         super.loadFragment(frag, track, targetBufferTime);
@@ -1065,8 +1022,8 @@ class AudioStreamController
     }
   }
 
-  private flushAudioIfNeeded(switchingTrack: AudioTrackSwitchingData) {
-    if (this.media && this.bufferedTrack && switchingTrack.flushImmediate) {
+  private flushAudioIfNeeded(switchingTrack: MediaPlaylist) {
+    if (this.media && this.bufferedTrack) {
       const { name, lang, assocLang, characteristics, audioCodec, channels } =
         this.bufferedTrack;
       if (
@@ -1088,18 +1045,12 @@ class AudioStreamController
     }
   }
 
-  private completeAudioSwitch(switchingTrack: AudioTrackSwitchingData) {
+  private completeAudioSwitch(switchingTrack: MediaPlaylist) {
     const { hls } = this;
+    this.flushAudioIfNeeded(switchingTrack);
     this.bufferedTrack = switchingTrack;
     this.switchingTrack = null;
     hls.trigger(Events.AUDIO_TRACK_SWITCHED, { ...switchingTrack });
-  }
-
-  /**
-   * Index of next audio track loaded as scheduled by audio stream controller.
-   */
-  get nextAudioTrack(): number {
-    return this.nextTrackId;
   }
 }
 export default AudioStreamController;

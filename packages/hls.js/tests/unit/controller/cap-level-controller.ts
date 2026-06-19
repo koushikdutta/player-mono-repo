@@ -1,13 +1,14 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import CapLevelController from '../../../src/controller/cap-level-controller';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
 import { Level } from '../../../src/types/level';
-import { parsedLevel } from '../../mocks/mock-level';
+import { parsedLevel } from '../utils/mock-level';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 const parsedLevels = [
   parsedLevel({
@@ -194,15 +195,14 @@ describe('CapLevelController', function () {
     });
 
     describe('start and stop', function () {
-      it('immediately caps and begins monitoring size', function () {
+      it('immediately caps and sets a timer for monitoring size size', function () {
         const detectPlayerSizeSpy = sinon.spy(
           capLevelController,
           'detectPlayerSize',
         );
         capLevelController.startCapping();
 
-        expect(capLevelController.timer || capLevelController.observer).to
-          .exist;
+        expect(capLevelController.timer).to.exist;
         expect(detectPlayerSizeSpy.callCount).to.equal(1);
       });
 
@@ -215,6 +215,7 @@ describe('CapLevelController', function () {
           Number.POSITIVE_INFINITY,
         );
         expect(capLevelController.restrictedLevels).to.be.empty;
+        expect(capLevelController.firstLevel).to.equal(-1);
         expect(capLevelController.timer).to.not.exist;
       });
     });
@@ -245,11 +246,15 @@ describe('CapLevelController', function () {
       expect(startCappingSpy.calledOnce).to.be.true;
     });
 
-    it('resets restrictedLevels on MANIFEST_PARSED', function () {
+    it('receives level information from the MANIFEST_PARSED event', function () {
       capLevelController.restrictedLevels = [1];
-      capLevelController.onManifestParsed(Events.MANIFEST_PARSED, {
+      const data = {
         levels: [{ foo: 'bar' }],
-      });
+        firstLevel: 0,
+      };
+
+      capLevelController.onManifestParsed(Events.MANIFEST_PARSED, data);
+      expect(capLevelController.firstLevel).to.equal(data.firstLevel);
       expect(capLevelController.restrictedLevels).to.be.empty;
     });
 

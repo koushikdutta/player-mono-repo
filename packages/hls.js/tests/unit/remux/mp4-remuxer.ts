@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import EventEmitter from 'eventemitter3';
 import sinonChai from 'sinon-chai';
 import { hlsDefaultConfig } from '../../../src/config';
@@ -8,7 +8,8 @@ import type { HlsEventEmitter } from '../../../src/events';
 import type { VideoSample } from '../../../src/types/demuxer';
 import type { TypeSupported } from '../../../src/utils/codecs';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 describe('mp4-remuxer', function () {
   let mp4Remuxer: MP4Remuxer;
@@ -72,35 +73,6 @@ describe('mp4-remuxer', function () {
     ];
     const minPts = mp4Remuxer.getVideoStartPts(videoSamples);
     expect(minPts).to.eq(8589928347);
-  });
-
-  it('computeInitPts() returns 0 for basetime 0 at presentationTime 0', function () {
-    expect(mp4Remuxer.computeInitPts(0, 90000, 0, 'video')).to.eq(0);
-  });
-
-  it('computeInitPts() rolls forward when basetime has wrapped past 2^33', function () {
-    const basetime = 8589000000; // near 2^33, pre-rollover segment
-    const timeOffset = 583.595; // seek target after rollover
-    const result = mp4Remuxer.computeInitPts(
-      basetime,
-      90000,
-      timeOffset,
-      'audio',
-    );
-    expect(result).to.be.gt(0);
-  });
-
-  it('computeInitPts() rolls forward when offset exceeds 2^33 and normalizePts does not wrap to negative', function () {
-    const basetime = 100000;
-    const timeOffset = 95600; // ~26.5 hours, offset = ~8604000000 > 2^33
-    const timescale = 90000;
-    const result = mp4Remuxer.computeInitPts(
-      basetime,
-      timescale,
-      timeOffset,
-      'audio',
-    );
-    expect(result).to.be.gt(0);
   });
 });
 

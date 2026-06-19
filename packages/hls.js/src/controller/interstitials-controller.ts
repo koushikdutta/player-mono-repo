@@ -1,5 +1,4 @@
 import { createDoNothingErrorAction } from './error-controller';
-import { findFragmentByPTS } from './fragment-finders';
 import { HlsAssetPlayer } from './interstitial-player';
 import {
   type InterstitialScheduleEventItem,
@@ -17,7 +16,6 @@ import {
   eventAssetToString,
   generateAssetIdentifier,
   getNextAssetIndex,
-  getSnapToFragmentTime,
   type InterstitialAssetId,
   type InterstitialAssetItem,
   type InterstitialEvent,
@@ -32,10 +30,7 @@ import {
 import { hash } from '../utils/hash';
 import { Logger } from '../utils/logger';
 import { isCompatibleTrackChange } from '../utils/mediasource-helper';
-import {
-  getBasicSelectionOption,
-  getVideoPreference,
-} from '../utils/rendition-helper';
+import { getBasicSelectionOption } from '../utils/rendition-helper';
 import { stringify } from '../utils/safe-json-stringify';
 import type {
   HlsAssetPlayerConfig,
@@ -238,7 +233,7 @@ export default class InterstitialsController
       this.manager =
         null;
     // @ts-ignore
-    this.hls = this.HlsPlayerClass = null;
+    this.hls = this.HlsPlayerClass = this.log = null;
     // @ts-ignore
     this.assetListLoader = null;
     // @ts-ignore
@@ -644,7 +639,7 @@ export default class InterstitialsController
           return getMappedDuration('primary');
         },
         get seekableStart() {
-          return c.seekableStart;
+          return c.primaryDetails?.fragmentStart || 0;
         },
       },
       integrated: {
@@ -673,7 +668,10 @@ export default class InterstitialsController
           return getMappedDuration('integrated');
         },
         get seekableStart() {
-          return findMappedTime(c.seekableStart, 'integrated');
+          return findMappedTime(
+            c.primaryDetails?.fragmentStart || 0,
+            'integrated',
+          );
         },
       },
       skip: () => {
@@ -857,29 +855,23 @@ export default class InterstitialsController
       attachMediaSourceData &&
       'mediaSource' in attachMediaSourceData &&
       attachMediaSourceData.mediaSource?.readyState !== 'closed';
+    const dataToAttach =
+      transferring && attachMediaSourceData ? attachMediaSourceData : media;
     this.log(
       `${transferring ? 'transfering MediaSource' : 'attaching media'} to ${
         isAssetPlayer ? player : 'Primary'
       } from ${logFromSource} (media.currentTime: ${media.currentTime})`,
     );
-    if (!transferring && !isAssetPlayer) {
-      player.attachMedia(media);
-      return;
-    }
-    const dataToAttach =
-      transferring && attachMediaSourceData ? attachMediaSourceData : { media };
     const schedule = this.schedule;
-    if (schedule) {
+    if (dataToAttach === attachMediaSourceData && schedule) {
       const isAssetAtEndOfSchedule =
         isAssetPlayer &&
         (player as HlsAssetPlayer).assetId === schedule.assetIdAtEnd;
       // Prevent asset players from marking EoS on transferred MediaSource
       dataToAttach.overrides = {
         duration: schedule.duration,
-        endOfStream:
-          !isAssetPlayer ||
-          isAssetAtEndOfSchedule ||
-          (player as HlsAssetPlayer).appendInPlace === false,
+        endOfStream: !isAssetPlayer || isAssetAtEndOfSchedule,
+        cueRemoval: !isAssetPlayer,
       };
     }
     player.attachMedia(dataToAttach);
@@ -904,9 +896,6 @@ export default class InterstitialsController
       return;
     }
     const backwardSeek = diff <= -0.01;
-    if (this.timelinePos === -1 && !this.effectivePlayingItem) {
-      this.checkStart();
-    }
     this.timelinePos = currentTime;
     this.bufferedPos = currentTime;
 
@@ -997,10 +986,6 @@ export default class InterstitialsController
       return;
     }
 
-    if (this.timelinePos === -1 && !this.effectivePlayingItem) {
-      this.checkStart();
-    }
-
     // Only allow timeupdate to advance primary position, seeking is used for jumping back
     // this prevents primaryPos from being reset to 0 after re-attach
     if (currentTime > this.timelinePos) {
@@ -1037,8 +1022,7 @@ export default class InterstitialsController
   private checkStart() {
     const schedule = this.schedule;
     const interstitialEvents = schedule?.events;
-    const hls = this.hls;
-    if (!interstitialEvents || this.playbackDisabled || !this.media || !hls) {
+    if (!interstitialEvents || this.playbackDisabled || !this.media) {
       return;
     }
     // Check buffered to pre-roll
@@ -1049,36 +1033,19 @@ export default class InterstitialsController
     const timelinePos = this.timelinePos;
     const effectivePlayingItem = this.effectivePlayingItem;
     if (timelinePos === -1) {
-      if (!hls.loadingEnabled) {
-        this.log(`waiting for startLoad( <startPosition> )`);
-        return;
-      }
-      const startPosition = hls.startPosition;
+      const startPosition = this.hls.startPosition;
+      this.log(timelineMessage('checkStart', startPosition));
       this.timelinePos = startPosition;
-      if (interstitialEvents.length === 0) {
-        this.setSchedulePosition(0);
-      } else if (interstitialEvents[0].cue.pre) {
-        this.log(timelineMessage('checkStart (preroll)', startPosition));
+      if (interstitialEvents.length && interstitialEvents[0].cue.pre) {
         const index = schedule.findEventIndex(interstitialEvents[0].identifier);
         this.setSchedulePosition(index);
       } else if (startPosition >= 0 || !this.primaryLive) {
-        this.log(timelineMessage('checkStart', startPosition));
         const start = (this.timelinePos =
           startPosition > 0 ? startPosition : 0);
         const index = schedule.findItemIndexAtTime(start);
         this.setSchedulePosition(index);
-      } else if (hls.liveSyncPosition === 0) {
-        this.setSchedulePosition(0);
-      } else {
-        this.log('[checkStart] waiting for live start');
       }
     } else if (effectivePlayingItem && !this.playingItem) {
-      this.log(
-        timelineMessage(
-          'checkStart (playing item)',
-          effectivePlayingItem.start,
-        ),
-      );
       const index = schedule.findItemIndex(effectivePlayingItem);
       this.setSchedulePosition(index);
     }
@@ -1094,40 +1061,11 @@ export default class InterstitialsController
     if (!interstitial.isAssetPastPlayoutLimit(nextAssetIndex)) {
       this.bufferedToEvent(item, nextAssetIndex);
     } else if (this.schedule) {
-      const nextItemIndex = this.getNextItemIndex(item, true);
-      const nextItem = this.schedule.items?.[nextItemIndex];
+      const nextItem = this.schedule.items?.[this.findItemIndex(item) + 1];
       if (nextItem) {
         this.bufferedToItem(nextItem);
       }
     }
-  }
-
-  private livePrerollResumption(
-    interstitial: InterstitialEvent,
-  ): number | undefined {
-    if (
-      interstitial.cue.pre &&
-      this.primaryLive &&
-      !Number.isFinite(interstitial.resumeOffset) &&
-      this.hls
-    ) {
-      return this.hls.liveSyncPosition || this.hls.startPosition;
-    }
-  }
-
-  private getNextItemIndex(
-    item: InterstitialScheduleEventItem,
-    buffering?: boolean,
-  ): number {
-    if (this.schedule) {
-      const liveResumptionTime = buffering
-        ? item.end + item.event.duration
-        : this.livePrerollResumption(item.event);
-      if (liveResumptionTime !== undefined) {
-        return this.schedule.findItemIndexAtTime(liveResumptionTime);
-      }
-    }
-    return this.findItemIndex(item) + 1;
   }
 
   private advanceAfterAssetEnded(
@@ -1261,52 +1199,12 @@ export default class InterstitialsController
           scheduleIndex: index,
         });
         // Exiting an Interstitial
-        if (interstitial.cue.once && this.hls) {
+        if (interstitial.cue.once) {
           // Remove interstitial with CUE attribute value of ONCE after it has played
           this.updateSchedule();
           const updatedScheduleItems = this.schedule?.items;
           if (scheduledItem && updatedScheduleItems) {
             const updatedIndex = this.findItemIndex(scheduledItem);
-            const liveResumptionTime = this.livePrerollResumption(interstitial);
-            if (liveResumptionTime !== undefined) {
-              // Join live after preroll (PRE,ONCE) w/o resume-offset removed from schedule
-              let timelinePos = liveResumptionTime;
-              const resumptionIndex = this.getNextItemIndex(currentItem);
-              if (!this.isInterstitial(scheduleItems[resumptionIndex])) {
-                const fragments = this.primaryDetails?.fragments;
-                if (interstitial.snapOptions.in && fragments) {
-                  const resumeAnchor = findFragmentByPTS(
-                    null,
-                    fragments,
-                    liveResumptionTime,
-                  );
-                  if (resumeAnchor) {
-                    timelinePos = Math.min(
-                      Math.max(
-                        scheduleItems[resumptionIndex].start,
-                        getSnapToFragmentTime(timelinePos, resumeAnchor),
-                      ),
-                      scheduleItems[resumptionIndex].end,
-                    );
-                  }
-                }
-              }
-              this.log(timelineMessage('live join (preroll)', timelinePos));
-              this.timelinePos = timelinePos;
-              if (
-                resumptionIndex !== updatedIndex &&
-                (resumptionIndex || resumptionIndex === 0)
-              ) {
-                this.advanceSchedule(
-                  resumptionIndex,
-                  updatedScheduleItems,
-                  undefined,
-                  currentItem,
-                  playingLastItem,
-                );
-                return;
-              }
-            }
             this.advanceSchedule(
               updatedIndex,
               updatedScheduleItems,
@@ -1361,9 +1259,10 @@ export default class InterstitialsController
       const interstitial = scheduledItem.event;
       // find asset index
       if (assetListIndex === undefined) {
-        assetListIndex = interstitial.cue.pre
-          ? 0
-          : schedule.findAssetIndex(interstitial, this.timelinePos);
+        assetListIndex = schedule.findAssetIndex(
+          interstitial,
+          this.timelinePos,
+        );
         const assetIndexCandidate = getNextAssetIndex(
           interstitial,
           assetListIndex - 1,
@@ -1502,8 +1401,7 @@ export default class InterstitialsController
       let timelinePos = this.timelinePos;
       if (
         timelinePos < scheduledItem.start ||
-        timelinePos >= scheduledItem.end ||
-        timelinePos < this.seekableStart
+        timelinePos >= scheduledItem.end
       ) {
         timelinePos = this.getPrimaryResumption(scheduledItem, index);
         this.log(timelineMessage('resumePrimary', timelinePos));
@@ -1528,14 +1426,9 @@ export default class InterstitialsController
     this.checkBuffer();
   }
 
-  private get seekableStart(): number {
-    return this.primaryLive ? this.primaryDetails?.fragmentStart || 0 : 0;
-  }
-
   private getPrimaryResumption(
     scheduledItem: InterstitialSchedulePrimaryItem,
     index: number,
-    preloading?: boolean,
   ): number {
     const itemStart = scheduledItem.start;
     if (this.primaryLive) {
@@ -1544,23 +1437,9 @@ export default class InterstitialsController
         return this.hls.startPosition;
       } else if (
         details &&
-        (this.playingItem?.event?.cue.pre ||
-          itemStart < details.fragmentStart ||
-          itemStart > details.edge)
+        (itemStart < details.fragmentStart || itemStart > details.edge)
       ) {
-        const liveSync = this.hls.liveSyncPosition;
-        if (liveSync !== null) {
-          if (preloading) {
-            const timeRemaining = this.getBufferingPlayer()?.remaining || 0;
-            return Math.min(
-              liveSync + timeRemaining,
-              details.edge,
-              scheduledItem.end,
-            );
-          }
-          return liveSync;
-        }
-        return -1;
+        return this.hls.liveSyncPosition || -1;
       }
     }
     return itemStart;
@@ -1625,11 +1504,6 @@ export default class InterstitialsController
           timelinePos,
       ) > 0.5
     ) {
-      const details = this.primaryDetails;
-      if (details?.live && timelinePos > details.edge) {
-        this.log(`Resume primary loading when live reaches ${timelinePos}`);
-        return;
-      }
       hls.startLoad(timelinePos, skipSeekToStartPosition);
     } else if (!hls.bufferingEnabled) {
       hls.resumeBuffering();
@@ -1668,12 +1542,9 @@ export default class InterstitialsController
       main,
     };
     this.mediaSelection = currentSelection;
-
-    const startPosition = this.hls.startPosition;
     this.schedule.parseInterstitialDateRanges(
       currentSelection,
       this.hls.config.interstitialAppendInPlace,
-      startPosition === -1 ? 0 : startPosition,
     );
 
     if (!this.effectivePlayingItem && this.schedule.items) {
@@ -1893,7 +1764,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 
       if (
         this.isInterstitial(playingItem) &&
-        removedIds.indexOf(playingItem.event.identifier) > -1
+        removedIds.includes(playingItem.event.identifier)
       ) {
         this.warn(
           `Interstitial "${playingItem.event.identifier}" removed while playing`,
@@ -1995,13 +1866,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     if (!mediaSelection) {
       return;
     }
-    const liveSyncPosition = this.hls?.liveSyncPosition || 0;
-    this.schedule?.updateSchedule(
-      mediaSelection,
-      [],
-      liveSyncPosition,
-      forceUpdate,
-    );
+    this.schedule?.updateSchedule(mediaSelection, [], forceUpdate);
   }
 
   // Schedule buffer control
@@ -2206,7 +2071,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 
   private preloadPrimary(item: InterstitialSchedulePrimaryItem) {
     const index = this.findItemIndex(item);
-    const timelinePos = this.getPrimaryResumption(item, index, true);
+    const timelinePos = this.getPrimaryResumption(item, index);
     this.startLoadingPrimaryAt(timelinePos);
   }
 
@@ -2240,8 +2105,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     const playOnce = interstitial.cue.once;
     if (neverLoaded) {
       const timelineStart = interstitial.timelineStart;
-      const playingItem = this.playingItem;
       if (interstitial.appendInPlace) {
+        const playingItem = this.playingItem;
         if (
           !this.isInterstitial(playingItem) &&
           playingItem?.nextEvent?.identifier === interstitial.identifier
@@ -2251,14 +2116,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       }
       let hlsStartOffset;
       let liveStartPosition = 0;
-      if (
-        (!playingItem ||
-          (this.isInterstitial(playingItem) && playingItem.event.cue.pre)) &&
-        this.primaryLive
-      ) {
-        liveStartPosition = playingItem
-          ? playingItem.end + playingItem.event.duration
-          : this.hls.startPosition;
+      if (!this.playingItem && this.primaryLive) {
+        liveStartPosition = this.hls.startPosition;
         if (liveStartPosition === -1) {
           liveStartPosition = this.hls.liveSyncPosition || 0;
         }
@@ -2274,8 +2133,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       }
       this.log(
         `Load interstitial asset ${assetListIndex + 1}/${uri ? 1 : assetListLength} ${interstitial}${
-          liveStartPosition
-            ? ` live-start: ${liveStartPosition} start-offset: ${hlsStartOffset} (timeline-start: ${timelineStart})`
+          hlsStartOffset
+            ? ` live-start: ${liveStartPosition} start-offset: ${hlsStartOffset}`
             : ''
         }`,
       );
@@ -2325,10 +2184,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     // Force queued flushing of all buffers
     const requiredTracks = this.requiredTracks;
     if (!requiredTracks) {
-      return;
-    }
-    const details = this.primaryDetails;
-    if (details && startOffset >= details.edge) {
       return;
     }
     this.log(`Removing front buffer starting at ${startOffset}`);
@@ -2396,12 +2251,20 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   ): HlsAssetPlayer {
     const primary = this.hls;
     const userConfig = primary.userConfig;
-    const activeLevel =
+    let videoPreference = userConfig.videoPreference;
+    const currentLevel =
       primary.loadLevelObj || primary.levels[primary.currentLevel];
-    const videoPreference = getVideoPreference(
-      activeLevel,
-      userConfig.videoPreference,
-    );
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (videoPreference || currentLevel) {
+      videoPreference = Object.assign({}, videoPreference);
+      if (currentLevel.videoCodec) {
+        videoPreference.videoCodec = currentLevel.videoCodec;
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (currentLevel.videoRange) {
+        videoPreference.allowedVideoRanges = [currentLevel.videoRange];
+      }
+    }
     const selectedAudio = primary.audioTracks[primary.audioTrack];
     const selectedSubtitle = primary.subtitleTracks[primary.subtitleTrack];
     let startPosition = 0;
@@ -2417,7 +2280,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     const assetId = assetItem.identifier;
     const playerConfig: HlsAssetPlayerConfig = {
       ...userConfig,
-      maxMaxBufferLength: Math.min(15, primary.config.maxMaxBufferLength),
+      maxMaxBufferLength: Math.min(180, primary.config.maxMaxBufferLength),
       autoStartLoad: true,
       startFragPrefetch: true,
       primarySessionId: primary.sessionId,
@@ -2435,6 +2298,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         (selectedSubtitle as MediaPlaylist | undefined) ||
         userConfig.subtitlePreference,
     };
+    // TODO: limit maxMaxBufferLength in asset players to prevent QEE
     if (interstitial.appendInPlace) {
       interstitial.appendInPlaceStarted = true;
       if (assetItem.timelineStart) {
@@ -2571,8 +2435,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         this.onTimeupdate();
         this.checkBuffer(true);
         return;
-      } else if (data.details === ErrorDetails.BUFFER_SEEK_OVER_HOLE) {
-        return;
       }
       this.handleAssetItemError(
         data,
@@ -2680,7 +2542,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     const playingAsset = this.playingAsset;
     this.endedAsset = null;
     this.playingAsset = assetItem;
-    if (playingAsset?.identifier !== assetId) {
+    if (!playingAsset || playingAsset.identifier !== assetId) {
       if (playingAsset) {
         // Exiting another Interstitial asset
         this.clearAssetPlayer(
@@ -2872,10 +2734,11 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     this.updateSchedule(true);
     if (interstitial.error) {
       this.primaryFallback(interstitial);
-    } else if (playingAsset?.identifier === assetId) {
+    } else if (playingAsset && playingAsset.identifier === assetId) {
       this.advanceAfterAssetEnded(interstitial, scheduleIndex, assetListIndex);
     } else if (
-      bufferingAsset?.identifier === assetId &&
+      bufferingAsset &&
+      bufferingAsset.identifier === assetId &&
       this.isInterstitial(this.bufferingItem)
     ) {
       this.advanceAssetBuffering(this.bufferingItem, bufferingAsset);
@@ -2886,8 +2749,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     // Fallback to Primary by on current or future events by updating schedule to skip errored interstitials/assets
     const flushStart = interstitial.timelineStart;
     const playingItem = this.effectivePlayingItem;
-    const seekableStart = this.seekableStart;
-    const startPosition = this.hls.startPosition;
     let timelinePos = this.timelinePos;
     // Update schedule now that interstitial/assets are flagged with `error` for fallback
     if (playingItem) {
@@ -2896,14 +2757,11 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
           flushStart
         } pos: ${timelinePos} playing: ${segmentToString(
           playingItem,
-        )} startPosition: ${startPosition} seekableStart: ${
-          seekableStart
-        } error: ${interstitial.error}`,
+        )} error: ${interstitial.error}`,
       );
       if (timelinePos === -1) {
-        timelinePos = startPosition;
+        timelinePos = this.hls.startPosition;
       }
-      timelinePos = Math.max(timelinePos, seekableStart);
       const newPlayingItem = this.updateItem(playingItem, timelinePos);
       if (this.itemsMatch(playingItem, newPlayingItem)) {
         this.clearInterstitial(interstitial, null);

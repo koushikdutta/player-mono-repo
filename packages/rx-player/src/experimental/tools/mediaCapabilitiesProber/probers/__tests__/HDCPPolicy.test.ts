@@ -1,30 +1,17 @@
-import { describe, afterEach, it, expect, vi, beforeEach } from "vitest";
-import probeHDCPPolicy from "../../probers/HDCPPolicy";
-
-type IRequestMediaKeySystemAccess =
-  | ((...args: unknown[]) => Promise<unknown>)
-  | undefined;
-
-const compatEmeMock: {
-  default: { requestMediaKeySystemAccess: IRequestMediaKeySystemAccess };
-} = vi.hoisted(() => {
-  return {
-    default: {
-      requestMediaKeySystemAccess: undefined,
-    },
-  };
-});
-vi.mock("../../../../../compat/eme", () => ({ default: () => compatEmeMock.default }));
+import { describe, afterEach, it, expect, vi } from "vitest";
+import type IProbeHDCPPolicy from "../../probers/HDCPPolicy";
 
 describe("MediaCapabilitiesProber probers - HDCPPolicy", () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
   afterEach(() => {
-    compatEmeMock.default.requestMediaKeySystemAccess = undefined;
+    vi.resetModules();
   });
 
   it("should throw if no requestMediaKeySystemAccess", async () => {
+    vi.doMock("../../../../../compat/eme", () => ({
+      default: () => null,
+    }));
+    const probeHDCPPolicy = (await vi.importActual("../../probers/HDCPPolicy"))
+      .default as typeof IProbeHDCPPolicy;
     await probeHDCPPolicy("1.1").then(
       () => {
         throw new Error("Should not have succeeded");
@@ -44,7 +31,15 @@ describe("MediaCapabilitiesProber probers - HDCPPolicy", () => {
         createMediaKeys: mockCreateMediaKeys,
       });
     });
-    compatEmeMock.default.requestMediaKeySystemAccess = mockRequestMediaKeySystemAcces;
+    vi.doMock("../../../../../compat/eme", () => ({
+      default: {
+        requestMediaKeySystemAccess: mockRequestMediaKeySystemAcces,
+      },
+    }));
+
+    const probeHDCPPolicy = (await vi.importActual("../../probers/HDCPPolicy"))
+      .default as typeof IProbeHDCPPolicy;
+
     await probeHDCPPolicy("1.1").then(
       () => {
         throw new Error("Should not have succeeded");
@@ -64,7 +59,15 @@ describe("MediaCapabilitiesProber probers - HDCPPolicy", () => {
         createMediaKeys: mockCreateMediaKeys,
       });
     });
-    compatEmeMock.default.requestMediaKeySystemAccess = mockRequestMediaKeySystemAcces;
+    vi.doMock("../../../../../compat/eme", () => ({
+      default: () => ({
+        requestMediaKeySystemAccess: mockRequestMediaKeySystemAcces,
+      }),
+    }));
+
+    const probeHDCPPolicy = (await vi.importActual("../../probers/HDCPPolicy"))
+      .default as typeof IProbeHDCPPolicy;
+
     await probeHDCPPolicy("1.1").then(
       () => {
         throw new Error("Should not have succeeded");
@@ -88,7 +91,15 @@ describe("MediaCapabilitiesProber probers - HDCPPolicy", () => {
         createMediaKeys: mockCreateMediaKeys,
       });
     });
-    compatEmeMock.default.requestMediaKeySystemAccess = mockRequestMediaKeySystemAcces;
+    vi.doMock("../../../../../compat/eme", () => ({
+      default: () => ({
+        requestMediaKeySystemAccess: mockRequestMediaKeySystemAcces,
+      }),
+    }));
+
+    const probeHDCPPolicy = (await vi.importActual("../../probers/HDCPPolicy"))
+      .default as typeof IProbeHDCPPolicy;
+
     await probeHDCPPolicy("1.1").then((res: string) => {
       expect(res).toEqual("Supported");
       expect(mockCreateMediaKeys).toHaveBeenCalledTimes(1);
@@ -107,8 +118,14 @@ describe("MediaCapabilitiesProber probers - HDCPPolicy", () => {
         createMediaKeys: mockCreateMediaKeys,
       });
     });
-    compatEmeMock.default.requestMediaKeySystemAccess = mockRequestMediaKeySystemAcces;
+    vi.doMock("../../../../../compat/eme", () => ({
+      default: () => ({
+        requestMediaKeySystemAccess: mockRequestMediaKeySystemAcces,
+      }),
+    }));
 
+    const probeHDCPPolicy = (await vi.importActual("../../probers/HDCPPolicy"))
+      .default as typeof IProbeHDCPPolicy;
     await probeHDCPPolicy("1.1").then((res: string) => {
       expect(res).toEqual("NotSupported");
       expect(mockCreateMediaKeys).toHaveBeenCalledTimes(1);

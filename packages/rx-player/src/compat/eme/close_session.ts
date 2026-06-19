@@ -33,16 +33,16 @@ import type { IMediaKeySession } from "../browser_compatibility_types";
  * @returns {Promise.<undefined>}
  */
 export default function closeSession(session: IMediaKeySession): Promise<void> {
-  const timeoutCanceller = new TaskCanceller("MediaKeySession close timeout");
+  const timeoutCanceller = new TaskCanceller();
 
   return Promise.race([
     session.close().then(() => {
-      timeoutCanceller.cancel("MediaKeySession close method resolved");
+      timeoutCanceller.cancel();
     }),
     // The `closed` promise may resolve, even if `close()` result has not
     // (seen at some point on Firefox).
     session.closed.then(() => {
-      timeoutCanceller.cancel("MediaKeySession closed property resolved");
+      timeoutCanceller.cancel();
     }),
     waitTimeoutAndCheck(),
   ]);

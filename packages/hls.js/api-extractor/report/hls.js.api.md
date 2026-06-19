@@ -4,13 +4,6 @@
 
 ```ts
 
-import type { CmcdCustomKey } from '@svta/cml-cmcd';
-import type { CmcdCustomValue } from '@svta/cml-cmcd';
-import type { CmcdEventReportConfig } from '@svta/cml-cmcd';
-import type { CmcdKey } from '@svta/cml-cmcd';
-import type { CmcdVersion } from '@svta/cml-cmcd';
-import { EventEmitter } from 'eventemitter3';
-
 // Warning: (ae-missing-release-tag) "AbrComponentAPI" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -54,7 +47,7 @@ export class AbrController extends Logger implements AbrComponentAPI {
     // (undocumented)
     protected onFragBuffered(event: Events.FRAG_BUFFERED, data: FragBufferedData): void;
     // (undocumented)
-    protected onFragLoaded(event: Events.FRAG_LOADED, data: FragLoadedData): void;
+    protected onFragLoaded(event: Events.FRAG_LOADED, { frag, part }: FragLoadedData): void;
     // (undocumented)
     protected onFragLoading(event: Events.FRAG_LOADING, data: FragLoadingData): void;
     // (undocumented)
@@ -84,7 +77,6 @@ export type ABRControllerConfig = {
     abrBandWidthFactor: number;
     abrBandWidthUpFactor: number;
     abrMaxWithRealBitrate: boolean;
-    abrSwitchInterval: number;
     maxStarvationDelay: number;
     maxLoadingDelay: number;
 };
@@ -108,7 +100,7 @@ export interface AssetListLoadedData {
     // (undocumented)
     event: InterstitialEventWithAssetList;
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: any;
 }
 
 // Warning: (ae-missing-release-tag) "AssetListLoadingData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -183,7 +175,6 @@ export type AudioSelectionOption = {
     audioCodec?: string;
     groupId?: string;
     default?: boolean;
-    flushImmediate?: boolean;
 };
 
 // Warning: (ae-missing-release-tag) "AudioStreamController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -192,13 +183,7 @@ export type AudioSelectionOption = {
 export class AudioStreamController extends BaseStreamController implements NetworkComponentAPI {
     constructor(hls: Hls, fragmentTracker: FragmentTracker, keyLoader: KeyLoader);
     // (undocumented)
-    protected checkFragmentChanged(): boolean;
-    // (undocumented)
     doTick(): void;
-    // (undocumented)
-    protected getBufferOutput(): Bufferable | null;
-    // (undocumented)
-    getFwdBufferInfo(): BufferInfo | null;
     // (undocumented)
     protected getLoadPosition(): number;
     // (undocumented)
@@ -206,14 +191,13 @@ export class AudioStreamController extends BaseStreamController implements Netwo
     // (undocumented)
     _handleFragmentLoadProgress(data: FragLoadedData): void;
     // (undocumented)
-    protected loadFragment(frag: MediaFragment, track: Level, targetBufferTime: number): void;
-    get nextAudioTrack(): number;
+    protected loadFragment(frag: Fragment, track: Level, targetBufferTime: number): void;
     // (undocumented)
     protected onError(event: Events.ERROR, data: ErrorData): void;
     // (undocumented)
     protected onHandlerDestroying(): void;
     // (undocumented)
-    onInitPtsFound(event: Events.INIT_PTS_FOUND, data: InitPTSFoundData): void;
+    onInitPtsFound(event: Events.INIT_PTS_FOUND, { frag, id, initPTS, timescale, trackId }: InitPTSFoundData): void;
     // (undocumented)
     protected onManifestLoading(): void;
     // (undocumented)
@@ -248,9 +232,6 @@ export class AudioTrackController extends BasePlaylistController {
     protected loadingPlaylist(audioTrack: MediaPlaylist, hlsUrlParameters: HlsUrlParameters | undefined): void;
     // (undocumented)
     protected loadPlaylist(hlsUrlParameters?: HlsUrlParameters): void;
-    // (undocumented)
-    get nextAudioTrack(): number;
-    set nextAudioTrack(newId: number);
     // (undocumented)
     protected onAudioTrackLoaded(event: Events.AUDIO_TRACK_LOADED, data: AudioTrackLoadedData): void;
     // (undocumented)
@@ -291,8 +272,6 @@ export interface AudioTrackSwitchedData extends MediaPlaylist {
 //
 // @public (undocumented)
 export interface AudioTrackSwitchingData extends MediaPlaylist {
-    // (undocumented)
-    flushImmediate?: boolean;
 }
 
 // Warning: (ae-missing-release-tag) "AudioTrackUpdatedData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -315,61 +294,12 @@ export interface BackBufferData {
     bufferEnd: number;
 }
 
-// Warning: (ae-missing-release-tag) "Base" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type Base = {
-    url: string;
-};
-
 // Warning: (ae-missing-release-tag) "BaseData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
 export type BaseData = {
     url: string;
 };
-
-// Warning: (ae-missing-release-tag) "BaseLoader" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export abstract class BaseLoader implements Loader<LoaderContext> {
-    // (undocumented)
-    abort(): void;
-    // (undocumented)
-    protected abstract abortInternal(): void;
-    // (undocumented)
-    protected callbacks: LoaderCallbacks<LoaderContext> | null;
-    // (undocumented)
-    protected config: LoaderConfiguration | null;
-    // (undocumented)
-    context: LoaderContext | null;
-    // (undocumented)
-    destroy(): void;
-    // (undocumented)
-    abstract getCacheAge(): number | null;
-    // (undocumented)
-    protected abstract getNetworkDetails(): NullableNetworkDetails;
-    // (undocumented)
-    abstract getResponseHeader(name: string): string | null;
-    // (undocumented)
-    load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void;
-    // (undocumented)
-    protected abstract loadInternal(): void;
-    // (undocumented)
-    protected loadtimeout(): void;
-    // (undocumented)
-    protected requestTimeout?: number;
-    // (undocumented)
-    protected abstract resetInternalLoader(): void;
-    // (undocumented)
-    protected retry(retryConfig: RetryConfig): void;
-    // (undocumented)
-    protected retryDelay: number;
-    // (undocumented)
-    protected retryTimeout?: number;
-    // (undocumented)
-    stats: LoadStats;
-}
 
 // Warning: (ae-missing-release-tag) "BasePlaylistController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -409,6 +339,8 @@ export class BasePlaylistController extends Logger implements NetworkComponentAP
 // @public (undocumented)
 export class BaseSegment {
     constructor(base: Base | string);
+    // Warning: (ae-forgotten-export) The symbol "Base" needs to be exported by the entry point hls.d.ts
+    //
     // (undocumented)
     readonly base: Base;
     // (undocumented)
@@ -437,7 +369,7 @@ export class BaseSegment {
     set stats(value: LoadStats);
     // (undocumented)
     get url(): string;
-    set url(value: string | null);
+    set url(value: string);
 }
 
 // Warning: (ae-missing-release-tag) "BaseStreamController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -445,14 +377,10 @@ export class BaseSegment {
 // @public (undocumented)
 export class BaseStreamController extends TaskLoop implements NetworkComponentAPI {
     constructor(hls: Hls, fragmentTracker: FragmentTracker, keyLoader: KeyLoader, logPrefix: string, playlistType: PlaylistLevelType);
-    protected abortCurrentFrag(): void;
     // (undocumented)
-    protected afterBufferFlushed(media: Bufferable, bufferType: SourceBufferName): void;
+    protected afterBufferFlushed(media: Bufferable, bufferType: SourceBufferName, playlistType: PlaylistLevelType): void;
     // (undocumented)
     protected alignPlaylists(details: LevelDetails, previousDetails: LevelDetails | undefined, switchDetails: LevelDetails | undefined): number;
-    protected get backtrackFragment(): Fragment | undefined;
-    // Warning: (ae-setter-with-docs) The doc comment for the property "backtrackFragment" must appear on the getter, not the setter.
-    protected set backtrackFragment(_value: Fragment | undefined);
     // (undocumented)
     protected bitrateTest: boolean;
     // (undocumented)
@@ -461,39 +389,26 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     protected buffering: boolean;
     // (undocumented)
     get bufferingEnabled(): boolean;
-    protected calculateOptimalSwitchPoint(nextLevel: Level, bufferInfo: BufferInfo): {
-        fetchdelay: number;
-        okToFlushForwardBuffer: boolean;
-    };
-    // (undocumented)
-    protected checkFragPlaying(): boolean;
     // (undocumented)
     protected checkLiveUpdate(details: LevelDetails): void;
     // (undocumented)
     protected checkRetryDate(): void;
-    protected cleanupBackBuffer(): void;
     // (undocumented)
     protected clearTrackerIfNeeded(frag: Fragment): void;
     // (undocumented)
     protected config: HlsConfig;
-    protected get couldBacktrack(): boolean;
-    // Warning: (ae-setter-with-docs) The doc comment for the property "couldBacktrack" must appear on the getter, not the setter.
-    protected set couldBacktrack(_value: boolean);
     // (undocumented)
     protected decrypter: Decrypter;
     // (undocumented)
-    protected _doFragLoad(frag: MediaFragment, level: Level, targetBufferTime?: number | null, progressCallback?: FragmentLoadProgressCallback): Promise<PartsLoadedData | FragLoadedData | null>;
+    protected _doFragLoad(frag: Fragment, level: Level, targetBufferTime?: number | null, progressCallback?: FragmentLoadProgressCallback): Promise<PartsLoadedData | FragLoadedData | null>;
     // (undocumented)
     protected doTick(): void;
     // (undocumented)
-    protected exceedsMaxBuffer(bufferInfo: BufferInfo, maxBufLen: number, selected: Fragment): boolean;
-    // (undocumented)
-    protected filterReplacedPrimary<T extends MediaFragment | Part>(frag: T | null, details: LevelDetails | undefined): T | null;
+    protected filterReplacedPrimary(frag: MediaFragment | null, details: LevelDetails | undefined): MediaFragment | null;
     // (undocumented)
     protected flushBufferGap(frag: Fragment): void;
     // (undocumented)
     protected flushMainBuffer(startOffset: number, endOffset: number, type?: SourceBufferName | null): void;
-    protected followingBufferedFrag(frag: Fragment | null): Fragment | null;
     // (undocumented)
     protected fragBufferedComplete(frag: Fragment, part: Part | null): void;
     // (undocumented)
@@ -505,14 +420,9 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     // (undocumented)
     protected fragmentTracker: FragmentTracker;
     // (undocumented)
-    protected fragPlaying: MediaFragment | null;
-    // (undocumented)
     protected fragPrevious: MediaFragment | null;
     // (undocumented)
-    protected getAppendedFrag(position: number): MediaFragment | null;
-    protected getBufferedFrag(position: number): Fragment | null;
-    // (undocumented)
-    protected getBufferOutput(): Bufferable | null;
+    protected getAppendedFrag(position: number, playlistType?: PlaylistLevelType): Fragment | null;
     // (undocumented)
     protected getCurrentContext(chunkMeta: ChunkMetadata): {
         frag: MediaFragment;
@@ -534,9 +444,9 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     // (undocumented)
     protected getMaxBufferLength(levelBitrate?: number): number;
     // (undocumented)
-    protected getNextFragment(pos: number, levelDetails: LevelDetails): MediaFragment | null;
+    protected getNextFragment(pos: number, levelDetails: LevelDetails): Fragment | null;
     // (undocumented)
-    protected getNextFragmentLoopLoading(frag: MediaFragment, levelDetails: LevelDetails, bufferInfo: BufferInfo, playlistType: PlaylistLevelType, maxBufLen: number): MediaFragment | null;
+    protected getNextFragmentLoopLoading(frag: Fragment, levelDetails: LevelDetails, bufferInfo: BufferInfo, playlistType: PlaylistLevelType, maxBufLen: number): Fragment | null;
     // (undocumented)
     getNextPart(partList: Part[], frag: Fragment, targetBufferTime: number): number;
     // (undocumented)
@@ -548,11 +458,7 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     // (undocumented)
     protected hls: Hls;
     // (undocumented)
-    protected get iframesOnly(): boolean | undefined;
-    // (undocumented)
     get inFlightFrag(): InFlightData;
-    // (undocumented)
-    protected initFragmentLoader: FragmentLoader;
     // (undocumented)
     protected initPTS: TimestampOffset[];
     // (undocumented)
@@ -570,12 +476,13 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     // (undocumented)
     protected loadingParts: boolean;
     // (undocumented)
-    protected _loadInitSegment(initFrag: Fragment): Promise<void>;
+    protected _loadInitSegment(fragment: Fragment, level: Level): void;
+    // (undocumented)
+    mapToInitFragWhenRequired(frag: Fragment | null): typeof frag;
     // (undocumented)
     protected media: HTMLMediaElement | null;
     // (undocumented)
     protected mediaBuffer: Bufferable | null;
-    nextLevelSwitch(): void;
     // (undocumented)
     protected nextLoadPosition: number;
     // (undocumented)
@@ -602,8 +509,6 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     protected onTickEnd(): void;
     // (undocumented)
     pauseBuffering(): void;
-    // (undocumented)
-    protected get playhead(): number;
     // (undocumented)
     protected playlistType: PlaylistLevelType;
     // (undocumented)
@@ -632,7 +537,6 @@ export class BaseStreamController extends TaskLoop implements NetworkComponentAP
     resumeBuffering(): void;
     // (undocumented)
     protected retryDate: number;
-    protected scheduleTrackSwitch(bufferInfo: BufferInfo, fetchdelay: number, okToFlushForwardBuffer: boolean): void;
     // (undocumented)
     protected setStartPosition(details: LevelDetails, sliding: number): void;
     // (undocumented)
@@ -780,10 +684,8 @@ export class BufferController extends Logger implements ComponentAPI {
 // @public (undocumented)
 export type BufferControllerConfig = {
     appendErrorMaxRetry: number;
-    appendTimeout: number;
     backBufferLength: number;
     frontBufferFlushThreshold: number;
-    loopBackBufferFlush?: boolean;
     liveDurationInfinity: boolean;
     liveBackBufferLength: number | null;
 };
@@ -814,19 +716,13 @@ export type BufferCreatedTrackSet = Partial<Record<SourceBufferName, BufferCreat
 // @public (undocumented)
 export interface BufferEOSData {
     // (undocumented)
-    type: SourceBufferName | null;
+    type?: SourceBufferName;
 }
 
 // Warning: (ae-missing-release-tag) "BufferFlushedData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
 export interface BufferFlushedData {
-    // (undocumented)
-    end: number;
-    // (undocumented)
-    error?: Error;
-    // (undocumented)
-    start: number;
     // (undocumented)
     type: SourceBufferName;
 }
@@ -976,25 +872,13 @@ export class CaptionScreen {
 //
 // @public (undocumented)
 export class ChunkMetadata {
-    constructor(level: number, sn: number, id: number, size?: number, part?: number, partial?: boolean, duration?: number, iframe?: boolean, decryptRange?: {
-        start: number;
-        end: number;
-    });
+    constructor(level: number, sn: number, id: number, size?: number, part?: number, partial?: boolean);
     // (undocumented)
     readonly buffering: {
         [key in SourceBufferName]: HlsChunkPerformanceTiming;
     };
     // (undocumented)
-    readonly decryptRange?: {
-        start: number;
-        end: number;
-    };
-    // (undocumented)
-    readonly duration: number;
-    // (undocumented)
     readonly id: number;
-    // (undocumented)
-    readonly iframe: boolean;
     // (undocumented)
     readonly level: number;
     // (undocumented)
@@ -1025,38 +909,8 @@ export type CMCDControllerConfig = {
     sessionId?: string;
     contentId?: string;
     useHeaders?: boolean;
-    includeKeys?: CmcdKey[];
-    version?: CmcdVersion;
-    eventTargets?: (Omit<CmcdEventReportConfig, 'enabledKeys'> & {
-        includeKeys?: CmcdKey[];
-    })[];
-    loader?: (request: {
-        url: string;
-        method?: string;
-        headers?: Record<string, string>;
-        body?: BodyInit;
-    }) => Promise<{
-        status: number;
-    }>;
-    reporterCallback?: (reporter: CmcdCustomReporter) => void;
+    includeKeys?: string[];
 };
-
-// Warning: (ae-missing-release-tag) "CmcdCustomData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type CmcdCustomData = {
-    [index: CmcdCustomKey]: CmcdCustomValue | undefined;
-};
-
-// Warning: (ae-missing-release-tag) "CmcdCustomReporter" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export interface CmcdCustomReporter {
-    // (undocumented)
-    recordCustomEvent(eventName: string, data?: CmcdCustomData): void;
-    // (undocumented)
-    updateCustomData(data: CmcdCustomData): void;
-}
 
 // Warning: (ae-missing-release-tag) "CodecsParsed" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -1064,8 +918,6 @@ export interface CmcdCustomReporter {
 export interface CodecsParsed {
     // (undocumented)
     audioCodec?: string;
-    // (undocumented)
-    imageCodec?: string;
     // (undocumented)
     textCodec?: string;
     // (undocumented)
@@ -1132,11 +984,7 @@ export interface CuesInterface {
 // @public (undocumented)
 export interface CuesParsedData {
     // (undocumented)
-    closedCaptions?: MediaPlaylist | undefined;
-    // (undocumented)
     cues: any;
-    // (undocumented)
-    subtitleTrack?: MediaPlaylist;
     // (undocumented)
     track: string;
     // (undocumented)
@@ -1163,8 +1011,6 @@ export class DateRange {
     // (undocumented)
     get id(): string;
     // (undocumented)
-    get invalidReason(): string | null;
-    // (undocumented)
     get isInterstitial(): boolean;
     // (undocumented)
     get isValid(): boolean;
@@ -1174,6 +1020,8 @@ export class DateRange {
     get startDate(): Date;
     // (undocumented)
     get startTime(): number;
+    // Warning: (ae-forgotten-export) The symbol "MediaFragmentRef" needs to be exported by the entry point hls.d.ts
+    //
     // (undocumented)
     tagAnchor: MediaFragmentRef | null;
     // (undocumented)
@@ -1219,12 +1067,11 @@ export interface DecryptData {
 //
 // @public (undocumented)
 export class Decrypter {
-    constructor(config: HlsConfig, useSoftware?: boolean);
+    constructor(config: HlsConfig, { removePKCS7Padding }?: {
+        removePKCS7Padding?: boolean | undefined;
+    });
     // (undocumented)
-    decrypt(data: Uint8Array | ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer, aesMode: DecrypterAesMode, decryptRange?: {
-        start: number;
-        end: number;
-    }): Promise<ArrayBuffer>;
+    decrypt(data: Uint8Array | ArrayBuffer, key: ArrayBuffer, iv: ArrayBuffer, aesMode: DecrypterAesMode): Promise<ArrayBuffer>;
     // (undocumented)
     destroy(): void;
     // (undocumented)
@@ -1233,6 +1080,10 @@ export class Decrypter {
     isSync(): boolean;
     // (undocumented)
     reset(): void;
+    // (undocumented)
+    softwareDecrypt(data: Uint8Array, key: ArrayBuffer, iv: ArrayBuffer, aesMode: DecrypterAesMode): ArrayBuffer | null;
+    // (undocumented)
+    webCryptoDecrypt(data: Uint8Array<ArrayBuffer>, key: ArrayBuffer, iv: ArrayBuffer, aesMode: DecrypterAesMode): Promise<ArrayBuffer>;
 }
 
 // Warning: (ae-missing-release-tag) "DecrypterAesMode" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -1251,10 +1102,10 @@ export const enum DecrypterAesMode {
 export type DRMSystemConfiguration = {
     licenseUrl: string;
     serverCertificateUrl?: string;
-    generateRequest?: (this: Hls, initDataType: string, initData: ArrayBuffer | null, keyContext: MediaKeySessionContext & {
-        decryptdata: LevelKey;
-        reason: LicenseRequestReason;
-    }) => GenerateRequestFilterResult;
+    generateRequest?: (this: Hls, initDataType: string, initData: ArrayBuffer | null, keyContext: MediaKeySessionContext) => {
+        initDataType: string;
+        initData: ArrayBuffer | null;
+    } | undefined | never;
 };
 
 // Warning: (ae-missing-release-tag) "DRMSystemOptions" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -1319,11 +1170,15 @@ export class EMEController extends Logger implements ComponentAPI {
     // (undocumented)
     destroy(): void;
     // (undocumented)
-    loadClear(loadingFrag: Fragment, encryptedFragments: Fragment[], startFragRequested: boolean): Promise<void> | null;
+    getKeyStatus(decryptdata: LevelKey): MediaKeyStatus | undefined;
     // (undocumented)
-    loadKey(frag: EncryptedFragment): Promise<LevelKey>;
+    getKeySystemAccess(keySystemsToAttempt: KeySystems[]): Promise<void>;
     // (undocumented)
-    renewKeySession(levelKey: LevelKey, context: MediaKeySessionContext): Promise<LevelKey>;
+    getSelectedKeySystemFormats(): KeySystemFormats[];
+    // (undocumented)
+    loadKey(data: KeyLoadedData): Promise<MediaKeySessionContext>;
+    // (undocumented)
+    selectKeySystem(keySystemsToAttempt: KeySystems[]): Promise<KeySystemFormats>;
     // (undocumented)
     selectKeySystemFormat(frag: Fragment): Promise<KeySystemFormats>;
 }
@@ -1332,25 +1187,14 @@ export class EMEController extends Logger implements ComponentAPI {
 //
 // @public (undocumented)
 export type EMEControllerConfig = {
-    licenseXhrSetup?: (this: Hls, xhr: XMLHttpRequest, url: string, keyContext: MediaKeySessionContext & {
-        decryptdata: LevelKey;
-    }, licenseChallenge: Uint8Array) => void | Uint8Array | string | Promise<Uint8Array | string | void>;
-    licenseResponseCallback?: (this: Hls, xhr: XMLHttpRequest, url: string, keyContext: MediaKeySessionContext & {
-        decryptdata: LevelKey;
-    }) => ArrayBuffer;
+    licenseXhrSetup?: (this: Hls, xhr: XMLHttpRequest, url: string, keyContext: MediaKeySessionContext, licenseChallenge: Uint8Array) => void | Uint8Array | Promise<Uint8Array | void>;
+    licenseResponseCallback?: (this: Hls, xhr: XMLHttpRequest, url: string, keyContext: MediaKeySessionContext) => ArrayBuffer;
     emeEnabled: boolean;
     widevineLicenseUrl?: string;
     drmSystems: DRMSystemsConfiguration | undefined;
     drmSystemOptions: DRMSystemOptions | undefined;
     requestMediaKeySystemAccessFunc: MediaKeyFunc | null;
     requireKeySystemAccessOnStart: boolean;
-};
-
-// Warning: (ae-missing-release-tag) "EncryptedFragment" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type EncryptedFragment = Fragment & {
-    decryptdata: LevelKey;
 };
 
 // Warning: (ae-missing-release-tag) "ErrorActionFlags" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -1365,8 +1209,6 @@ export const enum ErrorActionFlags {
     MoveAllAlternatesMatchingKey = 4,
     // (undocumented)
     None = 0,
-    // (undocumented)
-    ResetMediaSource = 16,
     // (undocumented)
     SwitchToSDR = 8
 }
@@ -1385,13 +1227,6 @@ export class ErrorController extends Logger implements NetworkComponentAPI {
     // (undocumented)
     stopLoad(): void;
 }
-
-// Warning: (ae-missing-release-tag) "ErrorControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type ErrorControllerConfig = {
-    errorPenaltyExpireMs: number;
-};
 
 // Warning: (ae-missing-release-tag) "ErrorData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -1436,7 +1271,7 @@ export interface ErrorData {
     // (undocumented)
     mimeType?: string;
     // (undocumented)
-    networkDetails?: NullableNetworkDetails;
+    networkDetails?: any;
     // (undocumented)
     parent?: PlaylistLevelType;
     // (undocumented)
@@ -1555,10 +1390,6 @@ export enum ErrorDetails {
     MANIFEST_LOAD_TIMEOUT = "manifestLoadTimeOut",
     // (undocumented)
     MANIFEST_PARSING_ERROR = "manifestParsingError",
-    // (undocumented)
-    MEDIA_SOURCE_REQUIRES_RESET = "mediaSourceRequiresReset",
-    // (undocumented)
-    PLAYLIST_UNCHANGED_ERROR = "playlistUnchangedError",
     // (undocumented)
     REMUX_ALLOC_ERROR = "remuxAllocError",
     // (undocumented)
@@ -1772,22 +1603,24 @@ export type ExtendedSourceBuffer = SourceBuffer & {
 // Warning: (ae-missing-release-tag) "FetchLoader" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export class FetchLoader extends BaseLoader {
+export class FetchLoader implements Loader<LoaderContext> {
     constructor(config: HlsConfig);
     // (undocumented)
-    protected abortInternal(): void;
+    abort(): void;
+    // (undocumented)
+    abortInternal(): void;
+    // (undocumented)
+    context: LoaderContext | null;
     // (undocumented)
     destroy(): void;
     // (undocumented)
     getCacheAge(): number | null;
     // (undocumented)
-    protected getNetworkDetails(): Response | null;
-    // (undocumented)
     getResponseHeader(name: string): string | null;
     // (undocumented)
-    protected loadInternal(): void;
+    load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void;
     // (undocumented)
-    protected resetInternalLoader(): void;
+    stats: LoaderStats;
 }
 
 // Warning: (ae-missing-release-tag) "FPSController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -1849,7 +1682,7 @@ export interface FragBufferedData {
     // (undocumented)
     frag: Fragment;
     // (undocumented)
-    id: PlaylistLevelType;
+    id: string;
     // (undocumented)
     part: Part | null;
     // (undocumented)
@@ -1861,9 +1694,7 @@ export interface FragBufferedData {
 // @public (undocumented)
 export interface FragChangedData {
     // (undocumented)
-    frag: MediaFragment;
-    // (undocumented)
-    previousFrag: MediaFragment | null;
+    frag: Fragment;
 }
 
 // Warning: (ae-missing-release-tag) "FragDecryptedData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -1872,8 +1703,6 @@ export interface FragChangedData {
 export interface FragDecryptedData {
     // (undocumented)
     frag: Fragment;
-    // (undocumented)
-    part: Part | null;
     // (undocumented)
     payload: ArrayBuffer;
     // (undocumented)
@@ -1890,7 +1719,7 @@ export interface FragLoadedData {
     // (undocumented)
     frag: Fragment;
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: unknown;
     // (undocumented)
     part: Part | null;
     // (undocumented)
@@ -1916,7 +1745,7 @@ export interface FragLoadFailResult extends ErrorData {
     // (undocumented)
     frag: Fragment;
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: any;
     // (undocumented)
     part?: Part;
     // (undocumented)
@@ -1959,7 +1788,7 @@ export class Fragment extends BaseSegment {
     // (undocumented)
     cc: number;
     // (undocumented)
-    data?: Uint8Array<ArrayBuffer>;
+    data?: Uint8Array;
     // (undocumented)
     get decryptdata(): LevelKey | null;
     // (undocumented)
@@ -2031,26 +1860,6 @@ export class Fragment extends BaseSegment {
     urlId: number;
 }
 
-// Warning: (ae-missing-release-tag) "FragmentEntity" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export interface FragmentEntity {
-    // (undocumented)
-    appendedPTS: number | null;
-    // (undocumented)
-    body: MediaFragment;
-    // (undocumented)
-    buffered: boolean;
-    // (undocumented)
-    loaded: FragLoadedData | null;
-    // Warning: (ae-forgotten-export) The symbol "FragmentBufferedRange" needs to be exported by the entry point hls.d.ts
-    //
-    // (undocumented)
-    range: {
-        [key in SourceBufferName | 'subs']: FragmentBufferedRange;
-    };
-}
-
 // Warning: (ae-missing-release-tag) "FragmentLoader" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -2061,7 +1870,7 @@ export class FragmentLoader {
     // (undocumented)
     destroy(): void;
     // (undocumented)
-    load(frag: Fragment, isIFrame?: boolean, onProgress?: FragmentLoadProgressCallback, progressGate?: Promise<void>): Promise<FragLoadedData>;
+    load(frag: Fragment, onProgress?: FragmentLoadProgressCallback): Promise<FragLoadedData>;
     // (undocumented)
     loadPart(frag: Fragment, part: Part, onProgress: FragmentLoadProgressCallback): Promise<FragLoadedData>;
 }
@@ -2094,8 +1903,6 @@ export interface FragmentLoaderContext extends LoaderContext {
     part: Part | null;
     // (undocumented)
     resetIV?: boolean;
-    // (undocumented)
-    type: LoaderContextType.MEDIA_FRAGMENT;
 }
 
 // Warning: (ae-missing-release-tag) "FragmentLoadProgressCallback" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -2123,15 +1930,12 @@ export const enum FragmentState {
 export class FragmentTracker implements ComponentAPI {
     constructor(hls: Hls);
     // (undocumented)
-    addAsGap(frag: MediaFragment): void;
-    // (undocumented)
     destroy(): void;
-    detectEvictedFragments(elementaryStream: SourceBufferName, timeRange: TimeRanges, playlistType: PlaylistLevelType, appendedFrag?: MediaFragment | null, appendedPart?: Part | null, removeAppending?: boolean): void;
+    detectEvictedFragments(elementaryStream: SourceBufferName, timeRange: TimeRanges, playlistType: PlaylistLevelType, appendedPart?: Part | null, removeAppending?: boolean): void;
     detectPartialFragments(data: FragBufferedData): void;
     // (undocumented)
-    fragBuffered(frag: MediaFragment, force?: true): FragmentEntity | undefined;
+    fragBuffered(frag: MediaFragment, force?: true): void;
     getAppendedFrag(position: number, levelType: PlaylistLevelType): MediaFragment | Part | null;
-    getBackBufferEvictionEnd(beforePosition: number, levelType: PlaylistLevelType, bytesNeeded: number): number;
     getBufferedFrag(position: number, levelType: PlaylistLevelType): MediaFragment | null;
     // (undocumented)
     getFragAtPos(position: number, levelType: PlaylistLevelType, buffered?: boolean): MediaFragment | null;
@@ -2196,24 +2000,6 @@ export interface FragParsingUserdataData {
     samples: UserdataSample[];
 }
 
-// Warning: (ae-missing-release-tag) "GapController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export class GapController extends TaskLoop {
-    constructor(hls: Hls, fragmentTracker: FragmentTracker);
-    // (undocumented)
-    destroy(): void;
-    // (undocumented)
-    ended: number;
-    // (undocumented)
-    get hasBuffered(): boolean;
-    poll(currentTime: number, lastCurrentTime: number): void;
-    // (undocumented)
-    tick(): void;
-    // (undocumented)
-    waiting: number;
-}
-
 // Warning: (ae-missing-release-tag) "GapControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -2223,16 +2009,7 @@ export type GapControllerConfig = {
     nudgeOffset: number;
     nudgeMaxRetry: number;
     nudgeOnVideoHole: boolean;
-    skipBufferHolePadding: number;
 };
-
-// Warning: (ae-missing-release-tag) "GenerateRequestFilterResult" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type GenerateRequestFilterResult = {
-    initDataType: string;
-    initData: ArrayBuffer | null;
-} | undefined | never;
 
 // Warning: (ae-missing-release-tag) "HdcpLevel" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -2252,8 +2029,6 @@ class Hls implements HlsEventEmitter {
     get allAudioTracks(): MediaPlaylist[];
     get allSubtitleTracks(): MediaPlaylist[];
     attachMedia(data: HTMLMediaElement | MediaAttachingData): void;
-    // (undocumented)
-    get audioForwardBufferInfo(): BufferInfo | null;
     get audioTrack(): number;
     // Warning: (ae-setter-with-docs) The doc comment for the property "audioTrack" must appear on the getter, not the setter.
     set audioTrack(audioTrackId: number);
@@ -2270,8 +2045,8 @@ class Hls implements HlsEventEmitter {
     // Warning: (ae-setter-with-docs) The doc comment for the property "capLevelToPlayerSize" must appear on the getter, not the setter.
     set capLevelToPlayerSize(shouldStartCapping: boolean);
     readonly config: HlsConfig;
-    createIFramePlayer(configOverride?: Partial<HlsConfig>): HlsIFramesOnly | null;
-    createImageIFramePlayer(configOverride?: Partial<HlsConfig>): HlsImageIFramesOnly | null;
+    // (undocumented)
+    createController(ControllerClass: any, components: any): any;
     get currentLevel(): number;
     // Warning: (ae-setter-with-docs) The doc comment for the property "currentLevel" must appear on the getter, not the setter.
     set currentLevel(newLevel: number);
@@ -2298,7 +2073,6 @@ class Hls implements HlsEventEmitter {
     getMediaDecodingInfo(level: Level, audioTracks?: MediaPlaylist[]): Promise<MediaDecodingInfo>;
     static getMediaSource(): typeof MediaSource | undefined;
     get hasEnoughToStart(): boolean;
-    get iframeVariants(): LevelParsed[];
     // (undocumented)
     get inFlightFragments(): InFlightFragments;
     get interstitialsManager(): InterstitialsManager | null;
@@ -2340,9 +2114,6 @@ class Hls implements HlsEventEmitter {
     // (undocumented)
     static get MetadataSchema(): typeof MetadataSchema;
     get minAutoLevel(): number;
-    get nextAudioTrack(): number;
-    // Warning: (ae-setter-with-docs) The doc comment for the property "nextAudioTrack" must appear on the getter, not the setter.
-    set nextAudioTrack(audioTrackId: number);
     get nextAutoLevel(): number;
     // Warning: (ae-setter-with-docs) The doc comment for the property "nextAutoLevel" must appear on the getter, not the setter.
     set nextAutoLevel(nextLevel: number);
@@ -2379,8 +2150,6 @@ class Hls implements HlsEventEmitter {
     startLoad(startPosition?: number, skipSeekToStartPosition?: boolean): void;
     get startPosition(): number;
     stopLoad(): void;
-    // (undocumented)
-    protected streamController: StreamController;
     get subtitleDisplay(): boolean;
     // Warning: (ae-setter-with-docs) The doc comment for the property "subtitleDisplay" must appear on the getter, not the setter.
     set subtitleDisplay(value: boolean);
@@ -2396,8 +2165,6 @@ class Hls implements HlsEventEmitter {
     trigger<E extends keyof HlsListeners>(event: E, eventObject: Parameters<HlsListeners[E]>[1]): boolean;
     get ttfbEstimate(): number;
     get url(): string | null;
-    // (undocumented)
-    protected _url: string | null;
     readonly userConfig: Partial<HlsConfig>;
     static get version(): string;
 }
@@ -2503,7 +2270,7 @@ export type HlsConfig = {
     fLoader?: FragmentLoaderConstructor;
     pLoader?: PlaylistLoaderConstructor;
     fetchSetup?: (context: LoaderContext, initParams: any) => Promise<Request> | Request;
-    xhrSetup?: (xhr: XMLHttpRequest, url: string, context: LoaderContext) => Promise<void> | void;
+    xhrSetup?: (xhr: XMLHttpRequest, url: string) => Promise<void> | void;
     audioStreamController?: typeof AudioStreamController;
     audioTrackController?: typeof AudioTrackController;
     subtitleStreamController?: typeof SubtitleStreamController;
@@ -2513,27 +2280,21 @@ export type HlsConfig = {
     cmcd?: CMCDControllerConfig;
     cmcdController?: typeof CMCDController;
     contentSteeringController?: typeof ContentSteeringController;
-    iframeController?: typeof IFrameController;
-    id3TrackController?: typeof ID3TrackController;
-    gapController?: typeof GapController;
-    latencyController?: typeof LatencyController;
     interstitialsController?: typeof InterstitialsController;
     enableInterstitialPlayback: boolean;
     interstitialAppendInPlace: boolean;
     interstitialLiveLookAhead: number;
-    loggerId?: string;
     assetPlayerId?: string;
     useMediaCapabilities: boolean;
-    streamController: typeof StreamController;
     abrController: typeof AbrController;
-    bufferController?: typeof BufferController;
-    capLevelController?: typeof CapLevelController;
+    bufferController: typeof BufferController;
+    capLevelController: typeof CapLevelController;
     errorController: typeof ErrorController;
-    fpsController?: typeof FPSController;
+    fpsController: typeof FPSController;
     progressive: boolean;
     lowLatencyMode: boolean;
     primarySessionId?: string;
-} & ABRControllerConfig & BufferControllerConfig & CapLevelControllerConfig & EMEControllerConfig & ErrorControllerConfig & FPSControllerConfig & GapControllerConfig & LevelControllerConfig & MP4RemuxerConfig & IFrameControllerConfig & StreamControllerConfig & SelectionPreferences & LatencyControllerConfig & MetadataControllerConfig & TimelineControllerConfig & TSDemuxerConfig & HlsLoadPolicies & PlaylistControllerConfig & FragmentLoaderConfig & PlaylistLoaderConfig;
+} & ABRControllerConfig & BufferControllerConfig & CapLevelControllerConfig & EMEControllerConfig & FPSControllerConfig & GapControllerConfig & LevelControllerConfig & MP4RemuxerConfig & StreamControllerConfig & SelectionPreferences & LatencyControllerConfig & MetadataControllerConfig & TimelineControllerConfig & TSDemuxerConfig & HlsLoadPolicies & FragmentLoaderConfig & PlaylistLoaderConfig;
 
 // Warning: (ae-missing-release-tag) "HlsEventEmitter" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -2553,26 +2314,6 @@ export interface HlsEventEmitter {
     once<E extends keyof HlsListeners, Context = undefined>(event: E, listener: HlsListeners[E], context?: Context): void;
     // (undocumented)
     removeAllListeners<E extends keyof HlsListeners>(event?: E): void;
-}
-
-// Warning: (ae-missing-release-tag) "HlsIFramesOnly" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export interface HlsIFramesOnly extends Omit<Hls, 'createIFramePlayer' | 'createImageIFramePlayer' | 'iframeVariants' | 'swapAudioCodec' | 'setAudioOption' | 'allAudioTracks' | 'audioTracks' | 'audioTrack' | 'nextAudioTrack' | 'setSubtitleOption' | 'allSubtitleTracks' | 'subtitleTracks' | 'subtitleTrack' | 'subtitleDisplay'> {
-    // (undocumented)
-    loadMediaAt(time: number, options?: Partial<LoadMediaAtOptions>): void;
-}
-
-// Warning: (ae-missing-release-tag) "HlsImageIFramesOnly" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export interface HlsImageIFramesOnly extends Omit<HlsIFramesOnly, 'attachMedia' | 'detachMedia' | 'transferMedia' | 'recoverMediaError' | 'media'> {
-    // (undocumented)
-    attachImage(image: HTMLImageElement): void;
-    // (undocumented)
-    detachImage(): void;
-    // (undocumented)
-    loadMediaAt(time: number): void;
 }
 
 // Warning: (ae-missing-release-tag) "HlsListeners" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -2787,15 +2528,6 @@ export class HlsUrlParameters {
     skip?: HlsSkip;
 }
 
-// Warning: (ae-missing-release-tag) "ID3TrackController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export class ID3TrackController implements ComponentAPI {
-    constructor(hls: any);
-    // (undocumented)
-    destroy(): void;
-}
-
 // Warning: (ae-missing-release-tag) "IErrorAction" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -2807,24 +2539,6 @@ export type IErrorAction = {
     hdcpLevel?: HdcpLevel;
     nextAutoLevel?: number;
     resolved?: boolean;
-};
-
-// Warning: (ae-missing-release-tag) "IFrameController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export class IFrameController extends Logger {
-    constructor(hls: Hls, HlsPlayerClass: typeof Hls);
-    // (undocumented)
-    createIFramePlayer(configOverride?: Partial<HlsConfig> | undefined): HlsIFramesOnly | null;
-    // (undocumented)
-    createImageIFramePlayer(configOverride?: Partial<HlsConfig> | undefined): HlsImageIFramesOnly | null;
-}
-
-// Warning: (ae-missing-release-tag) "IFrameControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type IFrameControllerConfig = {
-    iframeCacheLimit: number;
 };
 
 // Warning: (ae-missing-release-tag) "ILogFunction" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -2882,8 +2596,6 @@ export interface InitPTSFoundData {
     initPTS: number;
     // (undocumented)
     timescale: number;
-    // (undocumented)
-    timestampOffsets: TimestampOffset[];
     // (undocumented)
     trackId: number;
 }
@@ -3280,13 +2992,28 @@ export class KeyLoader extends Logger implements ComponentAPI {
     // (undocumented)
     abort(type?: PlaylistLevelType): void;
     // (undocumented)
+    createKeyLoadError(frag: Fragment, details: ErrorDetails | undefined, error: Error, networkDetails?: any, response?: {
+        url: string;
+        data: undefined;
+        code: number;
+        text: string;
+    }): LoadError;
+    // (undocumented)
     destroy(): void;
+    // (undocumented)
+    detach(): void;
     // (undocumented)
     emeController: EMEController | null;
     // (undocumented)
-    load(frag: Fragment, initDataPromise?: Promise<void>): Promise<KeyLoadedData>;
+    load(frag: Fragment): Promise<KeyLoadedData>;
     // (undocumented)
-    loadClear(loadingFrag: Fragment, encryptedFragments: Fragment[], startFragRequested: boolean): Promise<void> | null;
+    loadClear(loadingFrag: Fragment, encryptedFragments: Fragment[], startFragRequested: boolean): null | Promise<void>;
+    // (undocumented)
+    loadInternal(frag: Fragment, keySystemFormat?: KeySystemFormats): Promise<KeyLoadedData>;
+    // (undocumented)
+    loadKeyEME(keyInfo: KeyLoaderInfo, frag: Fragment): Promise<KeyLoadedData>;
+    // (undocumented)
+    loadKeyHTTP(keyInfo: KeyLoaderInfo, frag: Fragment): Promise<KeyLoadedData>;
 }
 
 // Warning: (ae-missing-release-tag) "KeyLoaderContext" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -3297,8 +3024,6 @@ export interface KeyLoaderContext extends LoaderContext {
     frag: Fragment;
     // (undocumented)
     keyInfo: KeyLoaderInfo;
-    // (undocumented)
-    type: LoaderContextType.KEY;
 }
 
 // Warning: (ae-missing-release-tag) "KeyLoaderInfo" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -3308,9 +3033,11 @@ export interface KeyLoaderInfo {
     // (undocumented)
     decryptdata: LevelKey;
     // (undocumented)
-    keyLoadPromise?: Promise<KeyLoadedData> | null;
+    keyLoadPromise: Promise<KeyLoadedData> | null;
     // (undocumented)
-    loader?: Loader<KeyLoaderContext> | null;
+    loader: Loader<KeyLoaderContext> | null;
+    // (undocumented)
+    mediaKeySessionContext: MediaKeySessionContext | null;
 }
 
 // Warning: (ae-missing-release-tag) "KeyLoadingData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -3320,20 +3047,6 @@ export interface KeyLoadingData {
     // (undocumented)
     frag: Fragment;
 }
-
-// Warning: (ae-missing-release-tag) "KeyRequests" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type KeyRequests = {
-    [uri: string]: LicenseAndKeysRequest | undefined;
-};
-
-// Warning: (ae-missing-release-tag) "KeyStatuses" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type KeyStatuses = {
-    [keyId: string]: MediaKeyStatus;
-};
 
 // Warning: (ae-missing-release-tag) "KeySystemFormats" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -3361,35 +3074,6 @@ export const enum KeySystems {
     PLAYREADY = "com.microsoft.playready",
     // (undocumented)
     WIDEVINE = "com.widevine.alpha"
-}
-
-// Warning: (ae-missing-release-tag) "KeyTimeouts" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type KeyTimeouts = {
-    [keyId: string]: number;
-};
-
-// Warning: (ae-missing-release-tag) "LatencyController" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export class LatencyController implements ComponentAPI {
-    constructor(hls: Hls);
-    // (undocumented)
-    destroy(): void;
-    // (undocumented)
-    get drift(): number;
-    // (undocumented)
-    get edgeStalled(): number;
-    // (undocumented)
-    get latency(): number;
-    // (undocumented)
-    get liveSyncPosition(): number | null;
-    // (undocumented)
-    get maxLatency(): number;
-    // (undocumented)
-    get targetLatency(): number | null;
-    set targetLatency(latency: number);
 }
 
 // Warning: (ae-missing-release-tag) "LatencyControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -3448,18 +3132,12 @@ export class Level {
     // (undocumented)
     readonly id: number;
     // (undocumented)
-    readonly iframes?: boolean;
-    // (undocumented)
-    readonly imageCodec?: string;
-    // (undocumented)
     loaded?: {
         bytes: number;
         duration: number;
     };
     // (undocumented)
     loadError: number;
-    // (undocumented)
-    loadErrorTime: number;
     // (undocumented)
     get maxBitrate(): number;
     // (undocumented)
@@ -3610,8 +3288,6 @@ export class LevelDetails {
     // (undocumented)
     holdBack: number;
     // (undocumented)
-    iframesOnly: boolean;
-    // (undocumented)
     get lastPartIndex(): number;
     // (undocumented)
     get lastPartSn(): number;
@@ -3709,8 +3385,6 @@ export class LevelKey implements DecryptData {
     // (undocumented)
     pssh: Uint8Array<ArrayBuffer> | null;
     // (undocumented)
-    scheme?: string;
-    // (undocumented)
     static setKeyIdForUri(uri: string, keyId: Uint8Array<ArrayBuffer>): void;
     // (undocumented)
     readonly uri: string;
@@ -3720,8 +3394,6 @@ export class LevelKey implements DecryptData {
 //
 // @public (undocumented)
 export interface LevelLoadedData {
-    // (undocumented)
-    context?: PlaylistLoaderContext;
     // (undocumented)
     deliveryDirectives: HlsUrlParameters | null;
     // (undocumented)
@@ -3733,7 +3405,7 @@ export interface LevelLoadedData {
     // (undocumented)
     levelInfo: Level;
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: any;
     // (undocumented)
     stats: LoaderStats;
     // (undocumented)
@@ -3772,8 +3444,6 @@ export interface LevelParsed extends CodecsParsed {
     height?: number;
     // (undocumented)
     id?: number;
-    // (undocumented)
-    iframes?: boolean;
     // (undocumented)
     name: string;
     // (undocumented)
@@ -3887,27 +3557,6 @@ export interface LevelUpdatedData {
     level: number;
 }
 
-// Warning: (ae-missing-release-tag) "LicenseAndKeysRequest" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type LicenseAndKeysRequest = EventEmitter & {
-    status: 'initialized' | 'started' | 'generated' | MediaKeyMessageType;
-    resolved?: boolean;
-    errored?: Error;
-    licenseXhr?: XMLHttpRequest;
-    requestErrors: {
-        status: number;
-        message: string;
-    }[];
-    onmessage?: (this: MediaKeySession, ev: MediaKeyMessageEvent) => any;
-    onkeystatuseschange?: (this: MediaKeySession, ev: Event) => any;
-};
-
-// Warning: (ae-missing-release-tag) "LicenseRequestReason" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type LicenseRequestReason = 'playlist-key' | 'encrypted-event-key-match' | 'encrypted-event-no-match' | 'expired';
-
 // Warning: (ae-missing-release-tag) "LiveBackBufferData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public @deprecated (undocumented)
@@ -3992,39 +3641,13 @@ export interface LoaderContext {
     // (undocumented)
     responseType: string;
     // (undocumented)
-    type: LoaderContextType;
-    // (undocumented)
     url: string;
-}
-
-// Warning: (ae-missing-release-tag) "LoaderContextType" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export const enum LoaderContextType {
-    // (undocumented)
-    AUDIO_TRACK = "audioTrack",
-    // (undocumented)
-    INTERSTITIAL_ASSET_LIST = "interstitial-asset-list",
-    // (undocumented)
-    KEY = "key",
-    // (undocumented)
-    LEVEL = "level",
-    // (undocumented)
-    MANIFEST = "manifest",
-    // (undocumented)
-    MEDIA_FRAGMENT = "media-fragment",
-    // (undocumented)
-    SERVER_CERTIFICATE = "server-certificate",
-    // (undocumented)
-    STEERING_MANIFEST = "steering-manifest",
-    // (undocumented)
-    SUBTITLE_TRACK = "subtitleTrack"
 }
 
 // Warning: (ae-missing-release-tag) "LoaderOnAbort" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type LoaderOnAbort<T extends LoaderContext> = (stats: LoaderStats, context: T, networkDetails: NullableNetworkDetails) => void;
+export type LoaderOnAbort<T extends LoaderContext> = (stats: LoaderStats, context: T, networkDetails: any) => void;
 
 // Warning: (ae-missing-release-tag) "LoaderOnError" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4032,22 +3655,22 @@ export type LoaderOnAbort<T extends LoaderContext> = (stats: LoaderStats, contex
 export type LoaderOnError<T extends LoaderContext> = (error: {
     code: number;
     text: string;
-}, context: T, networkDetails: NullableNetworkDetails, stats: LoaderStats) => void;
+}, context: T, networkDetails: any, stats: LoaderStats) => void;
 
 // Warning: (ae-missing-release-tag) "LoaderOnProgress" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type LoaderOnProgress<T extends LoaderContext> = (stats: LoaderStats, context: T, data: string | ArrayBuffer, networkDetails: NullableNetworkDetails) => void;
+export type LoaderOnProgress<T extends LoaderContext> = (stats: LoaderStats, context: T, data: string | ArrayBuffer, networkDetails: any) => void;
 
 // Warning: (ae-missing-release-tag) "LoaderOnSuccess" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type LoaderOnSuccess<T extends LoaderContext> = (response: LoaderResponse, stats: LoaderStats, context: T, networkDetails: NullableNetworkDetails) => void;
+export type LoaderOnSuccess<T extends LoaderContext> = (response: LoaderResponse, stats: LoaderStats, context: T, networkDetails: any) => void;
 
 // Warning: (ae-missing-release-tag) "LoaderOnTimeout" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type LoaderOnTimeout<T extends LoaderContext> = (stats: LoaderStats, context: T, networkDetails: NullableNetworkDetails) => void;
+export type LoaderOnTimeout<T extends LoaderContext> = (stats: LoaderStats, context: T, networkDetails: any) => void;
 
 // Warning: (ae-missing-release-tag) "LoaderResponse" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4095,13 +3718,6 @@ export interface LoaderStats {
     // (undocumented)
     total: number;
 }
-
-// Warning: (ae-missing-release-tag) "LoadMediaAtOptions" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type LoadMediaAtOptions = {
-    seekOnAppend: boolean;
-};
 
 // Warning: (ae-missing-release-tag) "LoadPolicy" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4177,6 +3793,8 @@ export class M3U8Parser {
     static parseLevelPlaylist(string: string, baseurl: string, id: number, type: PlaylistLevelType, levelUrlId: number, multivariantVariableList: VariableMap | null): LevelDetails;
     // (undocumented)
     static parseMasterPlaylist(string: string, baseurl: string): ParsedMultivariantPlaylist;
+    // Warning: (ae-forgotten-export) The symbol "ParsedMultivariantMediaOptions" needs to be exported by the entry point hls.d.ts
+    //
     // (undocumented)
     static parseMasterPlaylistMedia(string: string, baseurl: string, parsed: ParsedMultivariantPlaylist): ParsedMultivariantMediaOptions;
     // (undocumented)
@@ -4199,11 +3817,9 @@ export interface ManifestLoadedData {
     // (undocumented)
     contentSteering: ContentSteeringOptions | null;
     // (undocumented)
-    iframeVariants: LevelParsed[];
-    // (undocumented)
     levels: LevelParsed[];
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: any;
     // (undocumented)
     sessionData: Record<string, AttrList> | null;
     // (undocumented)
@@ -4240,8 +3856,6 @@ export interface ManifestParsedData {
     audioTracks: MediaPlaylist[];
     // (undocumented)
     firstLevel: number;
-    // (undocumented)
-    iframeVariants: LevelParsed[];
     // (undocumented)
     levels: Level[];
     // (undocumented)
@@ -4374,17 +3988,6 @@ export interface MediaFragment extends Fragment {
     sn: number;
 }
 
-// Warning: (ae-missing-release-tag) "MediaFragmentRef" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type MediaFragmentRef = {
-    base: Base;
-    start: number;
-    duration: number;
-    sn: number;
-    programDateTime: number | null;
-};
-
 // Warning: (ae-missing-release-tag) "MediaKeyFunc" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -4393,19 +3996,28 @@ export type MediaKeyFunc = (keySystem: KeySystems, supportedConfigurations: Medi
 // Warning: (ae-missing-release-tag) "MediaKeySessionContext" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type MediaKeySessionContext = {
-    keySystem: KeySystems;
-    mediaKeys: MediaKeys;
-    mediaKeysSession: MediaKeySession;
-    keyRequests: KeyRequests;
-    keyStatuses: KeyStatuses;
-    keyStatusTimeouts?: KeyTimeouts;
-    createdFor: {
-        levelKey: LevelKey;
-        reason: LicenseRequestReason;
+export interface MediaKeySessionContext {
+    // (undocumented)
+    decryptdata: LevelKey;
+    // (undocumented)
+    keyStatus?: MediaKeyStatus;
+    // (undocumented)
+    keyStatusTimeouts?: {
+        [keyId: string]: number;
     };
-    initialized: boolean;
-};
+    // (undocumented)
+    keySystem: KeySystems;
+    // (undocumented)
+    licenseXhr?: XMLHttpRequest;
+    // (undocumented)
+    mediaKeys: MediaKeys;
+    // (undocumented)
+    mediaKeysSession: MediaKeySession;
+    // (undocumented)
+    _onkeystatuseschange?: (this: MediaKeySession, ev: Event) => any;
+    // (undocumented)
+    _onmessage?: (this: MediaKeySession, ev: MediaKeyMessageEvent) => any;
+}
 
 // Warning: (ae-missing-release-tag) "MediaOverrides" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4413,6 +4025,7 @@ export type MediaKeySessionContext = {
 export type MediaOverrides = {
     duration?: number;
     endOfStream?: boolean;
+    cueRemoval?: boolean;
 };
 
 // Warning: (ae-missing-release-tag) "MediaPlaylist" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -4454,8 +4067,6 @@ export interface MediaPlaylist {
     // (undocumented)
     textCodec?: string;
     // (undocumented)
-    trackNode?: HTMLTrackElement;
-    // (undocumented)
     type: MediaPlaylistType | 'main';
     // (undocumented)
     unknownCodecs?: string[];
@@ -4480,7 +4091,6 @@ export type MetadataControllerConfig = {
     enableEmsgMetadataCues: boolean;
     enableEmsgKLVMetadata: boolean;
     enableID3MetadataCues: boolean;
-    emsgKLVSchemaUri?: string;
 };
 
 // Warning: (ae-missing-release-tag) "MetadataSample" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -4537,11 +4147,6 @@ export interface NetworkComponentAPI extends ComponentAPI {
     stopLoad(): void;
 }
 
-// Warning: (ae-missing-release-tag) "NetworkDetails" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type NetworkDetails = Response | XMLHttpRequest;
-
 // Warning: (ae-missing-release-tag) "NetworkErrorAction" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
@@ -4549,13 +4154,13 @@ export const enum NetworkErrorAction {
     // (undocumented)
     DoNothing = 0,
     // (undocumented)
-    InsertDiscontinuity = 4,
+    InsertDiscontinuity = 4,// Reserved for future use
     // (undocumented)
     RemoveAlternatePermanently = 3,
     // (undocumented)
-    RetryRequest = 5,
+    RetryRequest = 5,// Reserved for future use
     // (undocumented)
-    SendAlternateToPenaltyBox = 2,
+    SendAlternateToPenaltyBox = 2,// Reserved for future use
     // (undocumented)
     SendEndCallback = 1
 }
@@ -4563,14 +4168,20 @@ export const enum NetworkErrorAction {
 // Warning: (ae-missing-release-tag) "NonNativeTextTrack" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type NonNativeTextTrack = {
-    _id?: string;
-    label: string;
-    kind: string;
-    default: boolean;
+export interface NonNativeTextTrack {
+    // (undocumented)
     closedCaptions?: MediaPlaylist;
+    // (undocumented)
+    default: boolean;
+    // (undocumented)
+    _id?: string;
+    // (undocumented)
+    kind: string;
+    // (undocumented)
+    label: any;
+    // (undocumented)
     subtitleTrack?: MediaPlaylist;
-};
+}
 
 // Warning: (ae-missing-release-tag) "NonNativeTextTracksData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4580,27 +4191,12 @@ export interface NonNativeTextTracksData {
     tracks: Array<NonNativeTextTrack>;
 }
 
-// Warning: (ae-missing-release-tag) "NullableNetworkDetails" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type NullableNetworkDetails = NetworkDetails | null;
-
-// Warning: (ae-missing-release-tag) "ParsedMultivariantMediaOptions" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type ParsedMultivariantMediaOptions = {
-    AUDIO?: MediaPlaylist[];
-    SUBTITLES?: MediaPlaylist[];
-    'CLOSED-CAPTIONS'?: MediaPlaylist[];
-};
-
 // Warning: (ae-missing-release-tag) "ParsedMultivariantPlaylist" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
 export type ParsedMultivariantPlaylist = {
     contentSteering: ContentSteeringOptions | null;
     levels: LevelParsed[];
-    iframeVariants: LevelParsed[];
     playlistParsingError: Error | null;
     sessionData: Record<string, AttrList> | null;
     sessionKeys: LevelKey[] | null;
@@ -4631,7 +4227,7 @@ export class Part extends BaseSegment {
     // (undocumented)
     readonly fragOffset: number;
     // (undocumented)
-    gap: boolean;
+    readonly gap: boolean;
     // (undocumented)
     readonly independent: boolean;
     // (undocumented)
@@ -4686,14 +4282,16 @@ export type PlayheadTimes = {
 // Warning: (ae-missing-release-tag) "PlaylistContextType" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export type PlaylistContextType = LoaderContextType.MANIFEST | LoaderContextType.LEVEL | LoaderContextType.AUDIO_TRACK | LoaderContextType.SUBTITLE_TRACK;
-
-// Warning: (ae-missing-release-tag) "PlaylistControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
-//
-// @public (undocumented)
-export type PlaylistControllerConfig = {
-    liveMaxUnchangedPlaylistRefresh: number;
-};
+export const enum PlaylistContextType {
+    // (undocumented)
+    AUDIO_TRACK = "audioTrack",
+    // (undocumented)
+    LEVEL = "level",
+    // (undocumented)
+    MANIFEST = "manifest",
+    // (undocumented)
+    SUBTITLE_TRACK = "subtitleTrack"
+}
 
 // Warning: (ae-missing-release-tag) "PlaylistLevelType" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
@@ -4883,8 +4481,6 @@ export interface SourceBufferTrack extends BaseTrack {
     // (undocumented)
     buffer?: ExtendedSourceBuffer;
     // (undocumented)
-    bufferAppendTimeoutId?: number;
-    // (undocumented)
     ended?: boolean;
     // (undocumented)
     ending?: boolean;
@@ -4942,18 +4538,6 @@ export interface SteeringManifestLoadedData {
 export class StreamController extends BaseStreamController implements NetworkComponentAPI {
     constructor(hls: Hls, fragmentTracker: FragmentTracker, keyLoader: KeyLoader);
     // (undocumented)
-    protected abortCurrentFrag(): void;
-    protected get backtrackFragment(): Fragment | undefined;
-    // Warning: (ae-setter-with-docs) The doc comment for the property "backtrackFragment" must appear on the getter, not the setter.
-    protected set backtrackFragment(value: Fragment | undefined);
-    // (undocumented)
-    protected _bufferInitSegment(currentLevel: Level, tracks: TrackSet, frag: Fragment, chunkMeta: ChunkMetadata): void;
-    // (undocumented)
-    protected checkFragmentChanged(): boolean;
-    protected get couldBacktrack(): boolean;
-    // Warning: (ae-setter-with-docs) The doc comment for the property "couldBacktrack" must appear on the getter, not the setter.
-    protected set couldBacktrack(value: boolean);
-    // (undocumented)
     get currentFrag(): Fragment | null;
     // (undocumented)
     get currentLevel(): number;
@@ -4965,25 +4549,23 @@ export class StreamController extends BaseStreamController implements NetworkCom
     protected flushMainBuffer(startOffset: number, endOffset: number): void;
     // (undocumented)
     get forceStartLoad(): boolean;
-    protected getBufferOutput(): Bufferable | null;
     // (undocumented)
     getMainFwdBufferInfo(): BufferInfo | null;
     // (undocumented)
     protected _handleFragmentLoadProgress(data: FragLoadedData): void;
     // (undocumented)
-    protected _handleTransmuxComplete(transmuxResult: TransmuxerResult): void;
-    // (undocumented)
     get hasEnoughToStart(): boolean;
     // (undocumented)
     immediateLevelSwitch(): void;
     // (undocumented)
-    protected loadFragment(frag: MediaFragment, level: Level, targetBufferTime: number): void;
+    protected loadFragment(frag: Fragment, level: Level, targetBufferTime: number): void;
     // (undocumented)
     get maxBufferLength(): number;
     // (undocumented)
-    get nextBufferedFrag(): Fragment | null;
+    get nextBufferedFrag(): MediaFragment | null;
     // (undocumented)
     get nextLevel(): number;
+    nextLevelSwitch(): void;
     // (undocumented)
     protected onError(event: Events.ERROR, data: ErrorData): void;
     // (undocumented)
@@ -5026,7 +4608,6 @@ export type StreamControllerConfig = {
     testBandwidth: boolean;
     liveSyncMode?: 'edge' | 'buffered';
     startOnSegmentBoundary: boolean;
-    nextAudioTrackBufferFlushForwardOffset: number;
 };
 
 // Warning: (ae-missing-release-tag) "SubtitleFragProcessedData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -5037,8 +4618,6 @@ export interface SubtitleFragProcessedData {
     error?: Error;
     // (undocumented)
     frag: Fragment;
-    // (undocumented)
-    part: Part | null;
     // (undocumented)
     success: boolean;
 }
@@ -5072,9 +4651,7 @@ export class SubtitleStreamController extends BaseStreamController implements Ne
     // (undocumented)
     _handleFragmentLoadComplete(fragLoadedData: FragLoadedData): void;
     // (undocumented)
-    protected _handleFragmentLoadProgress(data: FragLoadedData): void;
-    // (undocumented)
-    protected loadFragment(frag: MediaFragment, level: Level, targetBufferTime: number): void;
+    protected loadFragment(frag: Fragment, level: Level, targetBufferTime: number): void;
     // (undocumented)
     get mediaBufferTimeRanges(): Bufferable;
     // (undocumented)
@@ -5213,7 +4790,7 @@ export class TimelineController implements ComponentAPI {
     // (undocumented)
     destroy(): void;
     // (undocumented)
-    onBufferFlushing(event: Events.BUFFER_FLUSHING, data: BufferFlushingData): void;
+    onBufferFlushing(event: Events.BUFFER_FLUSHING, { startOffset, endOffset, endOffsetSubtitles, type }: BufferFlushingData): void;
 }
 
 // Warning: (ae-missing-release-tag) "TimelineControllerConfig" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -5259,15 +4836,13 @@ export interface Track extends BaseTrack {
     // (undocumented)
     buffer?: SourceBuffer;
     // (undocumented)
-    initSegment?: Uint8Array<ArrayBuffer>;
+    initSegment?: Uint8Array;
 }
 
 // Warning: (ae-missing-release-tag) "TrackLoadedData" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
 export interface TrackLoadedData {
-    // (undocumented)
-    context?: PlaylistLoaderContext;
     // (undocumented)
     deliveryDirectives: HlsUrlParameters | null;
     // (undocumented)
@@ -5277,7 +4852,7 @@ export interface TrackLoadedData {
     // (undocumented)
     id: number;
     // (undocumented)
-    networkDetails: NullableNetworkDetails;
+    networkDetails: any;
     // (undocumented)
     stats: LoaderStats;
     // (undocumented)
@@ -5344,7 +4919,6 @@ export interface TransmuxerResult {
 // @public (undocumented)
 export type TSDemuxerConfig = {
     forceKeyFrameOnDiscontinuity: boolean;
-    handleMpegTsVideoIntegrityErrors: 'process' | 'skip';
 };
 
 // Warning: (ae-missing-release-tag) "UriReplacement" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
@@ -5410,22 +4984,36 @@ export type VideoSelectionOption = {
 // Warning: (ae-missing-release-tag) "XhrLoader" is part of the package's API, but it is missing a release tag (@alpha, @beta, @public, or @internal)
 //
 // @public (undocumented)
-export class XhrLoader extends BaseLoader {
+export class XhrLoader implements Loader<LoaderContext> {
     constructor(config: HlsConfig);
     // (undocumented)
-    protected abortInternal(): void;
+    abort(): void;
+    // (undocumented)
+    abortInternal(): void;
+    // (undocumented)
+    context: LoaderContext | null;
     // (undocumented)
     destroy(): void;
     // (undocumented)
     getCacheAge(): number | null;
     // (undocumented)
-    protected getNetworkDetails(): XMLHttpRequest | null;
-    // (undocumented)
     getResponseHeader(name: string): string | null;
     // (undocumented)
-    protected loadInternal(): void;
+    load(context: LoaderContext, config: LoaderConfiguration, callbacks: LoaderCallbacks<LoaderContext>): void;
     // (undocumented)
-    protected resetInternalLoader(): void;
+    loadInternal(): void;
+    // (undocumented)
+    loadprogress(event: ProgressEvent): void;
+    // (undocumented)
+    loadtimeout(): void;
+    // (undocumented)
+    openAndSendXhr(xhr: XMLHttpRequest, context: LoaderContext, config: LoaderConfiguration): void;
+    // (undocumented)
+    readystatechange(): void;
+    // (undocumented)
+    retry(retryConfig: RetryConfig): void;
+    // (undocumented)
+    stats: LoaderStats;
 }
 
 // (No @packageDocumentation comment for this package)

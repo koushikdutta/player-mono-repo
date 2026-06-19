@@ -243,7 +243,6 @@ export class InterstitialsSchedule extends Logger {
   public parseInterstitialDateRanges(
     mediaSelection: MediaSelection,
     enableAppendInPlace: boolean,
-    startPosition: number = 0,
   ) {
     const details = mediaSelection.main.details!;
     const { dateRanges } = details;
@@ -258,7 +257,7 @@ export class InterstitialsSchedule extends Logger {
     const ids = Object.keys(dateRanges);
     const removedInterstitials = previousInterstitialEvents
       ? previousInterstitialEvents.filter(
-          (event) => ids.indexOf(event.identifier) === -1,
+          (event) => !ids.includes(event.identifier),
         )
       : [];
     if (interstitialEvents.length) {
@@ -298,23 +297,18 @@ export class InterstitialsSchedule extends Logger {
       this.removeEvent(interstitial);
     });
 
-    this.updateSchedule(mediaSelection, removedInterstitials, startPosition);
+    this.updateSchedule(mediaSelection, removedInterstitials);
   }
 
   public updateSchedule(
     mediaSelection: MediaSelection,
     removedInterstitials: InterstitialEvent[] = [],
-    startPosition: number = 0,
     forceUpdate: boolean = false,
   ) {
     const events = this.events || [];
     if (events.length || removedInterstitials.length || this.length < 2) {
       const currentItems = this.items;
-      const updatedItems = this.parseSchedule(
-        events,
-        mediaSelection,
-        startPosition,
-      );
+      const updatedItems = this.parseSchedule(events, mediaSelection);
       const updated =
         forceUpdate ||
         removedInterstitials.length ||
@@ -366,7 +360,6 @@ export class InterstitialsSchedule extends Logger {
   private parseSchedule(
     interstitialEvents: InterstitialEvent[],
     mediaSelection: MediaSelection,
-    startPosition: number = 0,
   ): InterstitialScheduleItem[] {
     const schedule: InterstitialScheduleItem[] = [];
     const details = mediaSelection.main.details!;
@@ -398,12 +391,7 @@ export class InterstitialsSchedule extends Logger {
           interstitial.timelineOccupancy === TimelineOccupancy.Range
             ? interstitialDuration
             : 0;
-        const livePrerollResumption =
-          preroll && details.live
-            ? startPosition + (interstitial.resumeOffset || 0)
-            : 0;
-        const resumptionOffset =
-          livePrerollResumption || interstitial.resumptionOffset;
+        const resumptionOffset = interstitial.resumptionOffset;
         const inSameStartTimeSequence = previousEvent?.startTime === eventStart;
         const start = eventStart + interstitial.cumulativeDuration;
         let end = appendInPlace
@@ -487,7 +475,7 @@ export class InterstitialsSchedule extends Logger {
           // Interstitial starts after end of primary VOD - not included in schedule
           return;
         }
-        const resumeTime = livePrerollResumption || interstitial.resumeTime;
+        const resumeTime = interstitial.resumeTime;
         if (postroll || resumeTime > primaryDuration) {
           primaryPosition = primaryDuration;
         } else {

@@ -8,19 +8,14 @@ const until = webdriver.until;
 require('chromedriver');
 const HttpServer = require('http-server');
 const streams = require('../../test-streams');
-const useBrowserStack = !!process.env.BROWSERSTACK;
-const useSauce =
-  !useBrowserStack && (!!process.env.SAUCE || !!process.env.SAUCE_TUNNEL_ID);
-const useRemote = useSauce || useBrowserStack;
+const useSauce = !!process.env.SAUCE || !!process.env.SAUCE_TUNNEL_ID;
 const HlsjsLightBuild = !!process.env.HLSJS_LIGHT;
-const { expect } = require('chai');
+const chai = require('chai');
+const expect = chai.expect;
 
 const UA = process.env.UA || 'chrome';
 const UA_VERSION = process.env.UA_VERSION || 'latest';
 const HLSJS_TEST_BASE = process.env.HLSJS_TEST_BASE;
-const DEBUG = process.env.DEBUG
-  ? process.env.DEBUG !== 'false' && process.env.DEBUG !== '0'
-  : undefined;
 
 const browserConfig = {
   version: UA_VERSION,
@@ -34,27 +29,7 @@ let browser;
 const printDebugLogs = false;
 
 // Setup browser config data from env vars
-if (useBrowserStack) {
-  const UA = process.env.UA;
-  if (!UA) {
-    throw new Error('No test browser name.');
-  }
-
-  const OS = process.env.OS;
-  if (!OS) {
-    throw new Error('No test browser platform.');
-  }
-
-  if (
-    !process.env.BROWSERSTACK_USERNAME ||
-    !process.env.BROWSERSTACK_ACCESS_KEY
-  ) {
-    throw new Error('Missing BrowserStack auth.');
-  }
-
-  browserConfig.name = UA;
-  browserConfig.platform = OS;
-} else if (useSauce) {
+if (useSauce) {
   const UA = process.env.UA;
   if (!UA) {
     throw new Error('No test browser name.');
@@ -84,12 +59,12 @@ if (browserConfig.platform) {
 }
 
 // Launch static server
-if (useRemote || !HLSJS_TEST_BASE) {
+if (useSauce || !HLSJS_TEST_BASE) {
   HttpServer.createServer({
     showDir: false,
     autoIndex: false,
     root: './',
-  }).listen(8000, useRemote ? '0.0.0.0' : '127.0.0.1');
+  }).listen(8000, useSauce ? '0.0.0.0' : '127.0.0.1');
 }
 
 const wait = (ms) => new Promise((resolve) => global.setTimeout(resolve, ms));
@@ -147,25 +122,20 @@ async function testIdleBufferLength(url, config) {
           const bufferEnd = buffered.end(buffered.length - 1);
           const duration = video.duration;
           const durationOffsetTolerance = config.avBufferOffset || 1;
-          const requiredBuffer = Math.min(
-            maxBufferLength,
-            duration - durationOffsetTolerance
-          );
           console.log(
             '[test] > progress: ' +
-              bufferEnd.toFixed(3) +
+              bufferEnd.toFixed(2) +
               '/' +
-              requiredBuffer.toFixed(3) +
+              duration.toFixed(2) +
               ' buffered.length: ' +
               buffered.length +
-              ' allowed duration offset: ' +
-              durationOffsetTolerance +
-              ' duration: ' +
-              duration.toFixed(3)
+              ' allowed duration offset ' +
+              durationOffsetTolerance
           );
-          if (bufferEnd >= requiredBuffer) {
-            video.onprogress = null;
-            console.log('[test] > passed (exec callback)');
+          if (
+            bufferEnd >= maxBufferLength ||
+            bufferEnd > duration - durationOffsetTolerance
+          ) {
             callback({ code: 'loadeddata', logs: self.logString });
           }
         }
@@ -187,30 +157,14 @@ async function testSmoothSwitch(url, config) {
       self.startStream(url, startConfig, callback);
       self.hls.manualLevel = 0;
       const video = self.video;
-      let playedInterval = -1;
-      self.hls.once(
-        self.Hls.Events.FRAG_LOAD_EMERGENCY_ABORTED,
-        function (eventName, data) {
-          console.log(
-            '[test] > FAIL: frag load aborted in upswitch test. Check network and rerun or ignore.'
-          );
-          callback({ code: data.details, logs: self.logString });
-        }
-      );
       self.hls.once(self.Hls.Events.FRAG_CHANGED, function (eventName, data) {
         console.log(
-          '[test] > ' +
-            eventName +
-            ' frag.level: ' +
-            data.frag.level +
-            ' @' +
-            video.currentTime
+          '[test] > ' + eventName + ' frag.level: ' + data.frag.level
         );
         const highestLevel = self.hls.levels.length - 1;
         const level = self.hls.levels[data.frag.level];
         const fragmentCount = level.details.fragments.length;
         if (highestLevel === 0 || fragmentCount === 1) {
-          self.clearInterval(playedInterval);
           callback({
             highestLevel: highestLevel,
             currentTimeDelta: 1, // pass the test by assigning currentTimeDelta > 0
@@ -227,21 +181,18 @@ async function testSmoothSwitch(url, config) {
         const currentTime = video.currentTime;
         const highestLevel = self.hls.levels.length - 1;
         if (data.level === highestLevel) {
-          self.clearInterval(playedInterval);
-          playedInterval = self.setInterval(function () {
+          self.setTimeout(function () {
             const newCurrentTime = video.currentTime;
-            const currentTimeDelta = newCurrentTime - currentTime;
-            console.log('[test] > currentTime delta: ' + currentTimeDelta);
-            if (currentTimeDelta > 0) {
-              const paused = video.paused;
-              self.clearInterval(playedInterval);
-              callback({
-                highestLevel: highestLevel,
-                currentTimeDelta: currentTimeDelta,
-                paused: paused,
-                logs: self.logString,
-              });
-            }
+            const paused = video.paused;
+            console.log(
+              '[test] > currentTime delta: ' + (newCurrentTime - currentTime)
+            );
+            callback({
+              highestLevel: highestLevel,
+              currentTimeDelta: newCurrentTime - currentTime,
+              paused: paused,
+              logs: self.logString,
+            });
           }, 2000);
         }
       });
@@ -281,7 +232,6 @@ async function testSeekOnVOD(url, config) {
   const result = await browser.executeAsyncScript(
     function (url, config) {
       const callback = arguments[arguments.length - 1];
-      const startDateTime = +new Date();
       self.startStream(url, config, callback);
 
       let tracks;
@@ -307,7 +257,6 @@ async function testSeekOnVOD(url, config) {
         self.setTimeout(function () {
           const duration = video.duration;
           if (!isFinite(duration)) {
-            video.onprogress = null;
             callback({
               code: 'non-finite-duration',
               duration: duration,
@@ -315,19 +264,12 @@ async function testSeekOnVOD(url, config) {
             });
           }
           // After seeking timeout if paused after 5 seconds
-          let seekingTimeout = -1;
           video.onseeked = function () {
             console.log('[test] > video  "onseeked"');
-            self.clearTimeout(seekingTimeout);
             self.setTimeout(function () {
               const currentTime = video.currentTime;
               const paused = video.paused;
               if (video.currentTime === 0 || paused) {
-                console.log(
-                  '[test] > FAIL ' +
-                    (paused ? 'paused' : 'currentTime = ' + video.currentTime)
-                );
-                video.onprogress = null;
                 callback({
                   code: 'paused',
                   currentTime: currentTime,
@@ -346,15 +288,10 @@ async function testSeekOnVOD(url, config) {
               seekToTime
           );
           video.currentTime = seekToTime;
-          // Test will timeout a little early to gather failure criteria in callback
-          const testRunTimeRemaining = 99000 - (new Date() - startDateTime);
-          const testTimeoutMs = Math.max(testRunTimeRemaining - 10000, 5000);
-          seekingTimeout = self.setTimeout(function () {
-            video.onprogress = null;
+          self.setTimeout(function () {
             const currentTime = video.currentTime;
             const duration = video.duration;
             const paused = video.paused;
-            const seeking = video.seeking;
 
             const buffers = Object.keys(tracks).map(function (type) {
               const sourceBuffer = tracks[type].buffer;
@@ -370,13 +307,6 @@ async function testSeekOnVOD(url, config) {
               return `${type}: [${timeRangeTuples.join(', ')}]`;
             });
 
-            console.log(
-              '[test] > FAIL: Timed out while ' +
-                (seeking ? 'seeking' : paused ? 'paused' : '???') +
-                ' @' +
-                video.currentTime
-            );
-
             callback({
               code: 'timeout-waiting-for-ended-event',
               currentTime: currentTime,
@@ -384,17 +314,15 @@ async function testSeekOnVOD(url, config) {
               buffers: buffers,
               endOfStreamEvents: endOfStreamEvents,
               paused: paused,
-              seeking: seeking,
               logs: self.logString,
             });
-          }, testTimeoutMs);
+          }, 12000);
         }, 3000);
       };
       // Fail test early if more than 2 buffered ranges are found (with configured exceptions)
       const allowedBufferedRanges = config.allowedBufferedRangesInSeekTest || 2;
       video.onprogress = function () {
         if (video.buffered.length > allowedBufferedRanges) {
-          video.onprogress = null;
           const duration = video.duration;
           callback({
             code: 'buffer-gaps',
@@ -405,7 +333,6 @@ async function testSeekOnVOD(url, config) {
         }
       };
       self.hls.on(self.Hls.Events.MEDIA_ENDED, function (eventName, data) {
-        video.onprogress = null;
         console.log(
           '[test] > video  "ended"' + data.stalled ? ' (stalled near end)' : ''
         );
@@ -462,20 +389,17 @@ async function testIsPlayingVOD(url, config) {
         const currentTime = video.currentTime;
         if (expectedPlaying) {
           self.setTimeout(function () {
-            const playing = currentTime !== video.currentTime;
             console.log(
-              '[test] > ' +
-                (playing ? '' : 'FAIL: video expected playing. ') +
-                'last currentTime/new currentTime=' +
+              '[test] > video expected playing. last currentTime/new currentTime=' +
                 currentTime +
                 '/' +
                 video.currentTime
             );
-            callback({ playing: playing });
+            callback({ playing: currentTime !== video.currentTime });
           }, 5000);
         } else {
           console.log(
-            '[test] > FAIL: video not playing. paused/ended/buffered.length=' +
+            '[test] > video not playing. paused/ended/buffered.length=' +
               video.paused +
               '/' +
               video.ended +
@@ -559,58 +483,10 @@ async function sauceDisconnect() {
   });
 }
 
-function mapOSToBrowserStack(os) {
-  const mapping = {
-    'macOS 12': { os: 'OS X', osVersion: 'Monterey' },
-    'macOS 13': { os: 'OS X', osVersion: 'Ventura' },
-    'macOS 14': { os: 'OS X', osVersion: 'Sonoma' },
-    'macOS 15': { os: 'OS X', osVersion: 'Sequoia' },
-    'Windows 10': { os: 'Windows', osVersion: '10' },
-    'Windows 11': { os: 'Windows', osVersion: '11' },
-  };
-  return mapping[os] || { os: os, osVersion: '' };
-}
-
-let browserstackLocalInstance;
-async function startBrowserStackLocal(localIdentifier) {
-  const browserStackLocal = require('browserstack-local');
-  return new Promise(function (resolve, reject) {
-    console.log(`Starting BrowserStack Local. Identifier: ${localIdentifier}`);
-    browserstackLocalInstance = new browserStackLocal.Local();
-    const opts = {
-      key: process.env.BROWSERSTACK_ACCESS_KEY,
-      localIdentifier: localIdentifier,
-      forceLocal: true,
-    };
-    browserstackLocalInstance.start(opts, function (err) {
-      if (err) {
-        console.error('BrowserStack Local error:', err.message);
-        reject(err);
-        return;
-      }
-      console.log('BrowserStack Local connected');
-      resolve(browserstackLocalInstance);
-    });
-  });
-}
-
-async function stopBrowserStackLocal() {
-  return new Promise(function (resolve) {
-    if (!browserstackLocalInstance) {
-      resolve();
-      return;
-    }
-    browserstackLocalInstance.stop(function () {
-      console.log('BrowserStack Local disconnected');
-      resolve();
-    });
-  });
-}
-
 function getPageURLComponents() {
   return {
     base:
-      useRemote || !HLSJS_TEST_BASE ? 'http://localhost:8000' : HLSJS_TEST_BASE,
+      useSauce || !HLSJS_TEST_BASE ? 'http://localhost:8000' : HLSJS_TEST_BASE,
     path: '/tests/functional/auto/',
     file: `index${HlsjsLightBuild ? '-light' : ''}.html`,
   };
@@ -620,6 +496,9 @@ describe(`Testing hls.js playback in ${browserConfig.name} ${browserConfig.versi
   const failedUrls = {};
 
   before(async function () {
+    // high timeout because sometimes getSession() takes a while
+    this.timeout(100000);
+
     const labelBranch = process.env.GITHUB_REF || 'unknown';
     const capabilities = {
       name: `hls.js@${labelBranch} on "${browserDescription}"`,
@@ -638,7 +517,7 @@ describe(`Testing hls.js playback in ${browserConfig.name} ${browserConfig.versi
       };
     }
 
-    if (!useRemote) {
+    if (!useSauce) {
       // Configure webdriver for local testing
       if (browserConfig.name === 'safari') {
         browser = new webdriver.Builder()
@@ -658,48 +537,6 @@ describe(`Testing hls.js playback in ${browserConfig.name} ${browserConfig.versi
           .withCapabilities(capabilities)
           .build();
       }
-    } else if (useBrowserStack) {
-      const bsLocalIdentifier =
-        process.env.BROWSERSTACK_LOCAL_IDENTIFIER || `local-${Date.now()}`;
-      const deviceName = process.env.DEVICE;
-      // BrowserStack does not use platformName; OS is set via bstack:options
-      delete capabilities.platformName;
-      const bstackOptions = {
-        buildName:
-          'HLSJS-' +
-          (process.env.BROWSERSTACK_BUILD_ID || `local-${Date.now()}`),
-        sessionName: capabilities.name,
-        local: 'true',
-        localIdentifier: bsLocalIdentifier,
-        userName: process.env.BROWSERSTACK_USERNAME,
-        accessKey: process.env.BROWSERSTACK_ACCESS_KEY,
-      };
-      if (deviceName) {
-        // Mobile device testing
-        const osVersion = browserConfig.platform.replace(
-          /^(Android|iOS)\s*/,
-          ''
-        );
-        bstackOptions.deviceName = deviceName;
-        bstackOptions.os = browserConfig.platform.startsWith('iOS')
-          ? 'ios'
-          : 'android';
-        bstackOptions.osVersion = osVersion;
-        delete capabilities.browserVersion;
-      } else {
-        // Desktop testing
-        const osMapping = mapOSToBrowserStack(browserConfig.platform);
-        bstackOptions.os = osMapping.os;
-        bstackOptions.osVersion = osMapping.osVersion;
-      }
-      capabilities['bstack:options'] = bstackOptions;
-      if (!process.env.BROWSERSTACK_LOCAL_IDENTIFIER) {
-        await startBrowserStackLocal(bsLocalIdentifier);
-      }
-      browser = new webdriver.Builder()
-        .usingServer('https://hub.browserstack.com/wd/hub')
-        .withCapabilities(capabilities)
-        .build();
     } else {
       if (process.env.SAUCE_TUNNEL_ID) {
         capabilities['sauce:options'] = {
@@ -737,20 +574,13 @@ describe(`Testing hls.js playback in ${browserConfig.name} ${browserConfig.versi
           browser.getSession(),
         ]);
         console.log(`Retrieved session in ${Date.now() - start}ms`);
-        if (useBrowserStack) {
-          console.log(
-            `BrowserStack session: https://automate.browserstack.com/sessions/${session.getId()}`
-          );
-        } else if (useSauce) {
+        if (useSauce) {
           console.log(`Job URL: https://saucelabs.com/jobs/${session.getId()}`);
         } else {
           console.log(`WebDriver SessionID: ${session.getId()}`);
         }
       });
     } catch (err) {
-      if (useBrowserStack) {
-        await stopBrowserStackLocal();
-      }
       await sauceDisconnect();
       throw new Error(`failed setting up session: ${err}`);
     }
@@ -766,9 +596,7 @@ describe(`Testing hls.js playback in ${browserConfig.name} ${browserConfig.versi
         }
         try {
           await browser.get(testPageUrl);
-          if (!process.env.DEVICE) {
-            await browser.manage().window().setRect(0, 0, 1200, 850);
-          }
+          await browser.manage().window().setRect(0, 0, 1200, 850);
         } catch (e) {
           throw new Error('failed to open test page');
         }
@@ -816,27 +644,17 @@ ${data.logs}
 `);
       failedUrls[url] = url in failedUrls ? failedUrls[url] + 1 : 1;
 
-      if (failed && useBrowserStack) {
-        browser.executeScript(
-          'browserstack_executor: {"action": "setSessionStatus", "arguments": {"status": "failed", "reason": "Test failed"}}'
-        );
-      } else if (failed && useSauce) {
+      if (failed && useSauce) {
         browser.executeScript('sauce:job-result=failed');
       }
     }
   });
 
   after(async function () {
-    if (this.currentTest && this.currentTest.parent) {
+    if (useSauce && this.currentTest && this.currentTest.parent) {
       const tests = this.currentTest.parent.tests;
       if (tests && tests.length && tests.every((test) => test.isPassed())) {
-        if (useBrowserStack) {
-          browser.executeScript(
-            'browserstack_executor: {"action": "setSessionStatus", "arguments": {"status": "passed"}}'
-          );
-        } else if (useSauce) {
-          browser.executeScript('sauce:job-result=passed');
-        }
+        browser.executeScript('sauce:job-result=passed');
       }
     }
     console.log('Quitting browser...');
@@ -844,9 +662,6 @@ ${data.logs}
     console.log('Browser quit.');
     if (Object.keys(failedUrls).length > 0) {
       console.log(JSON.stringify(failedUrls, null, 2));
-    }
-    if (useBrowserStack) {
-      await stopBrowserStackLocal();
     }
     if (useSauce) {
       await sauceDisconnect();
@@ -865,9 +680,6 @@ ${data.logs}
     .forEach(([name, stream], index) => {
       const url = stream.url;
       const config = stream.config || {};
-      if (DEBUG !== undefined) {
-        config.debug = DEBUG;
-      }
 
       config.preferManagedMediaSource = false;
       if (
@@ -900,21 +712,21 @@ ${data.logs}
 
         if (stream.abr) {
           it(
-            `should "smooth switch" to highest level with playback advancing`,
+            `should "smooth switch" to highest level and still play after 2s`,
             testSmoothSwitch.bind(null, url, config)
-          ).timeout(90000);
+          );
         }
 
         if (stream.live) {
           it(
             `should seek near the end and receive video seeked event`,
             testSeekOnLive.bind(null, url, config)
-          ).timeout(99000); // When changing this value, make sure to update `testRunTimeRemaining` calculation.
+          );
         } else if (!HlsjsLightBuild) {
           it(
             `should buffer up to maxBufferLength or video.duration`,
             testIdleBufferLength.bind(null, url, config)
-          ).timeout(90000);
+          );
           it(
             `should play ${stream.description}`,
             testIsPlayingVOD.bind(null, url, config)
@@ -923,7 +735,7 @@ ${data.logs}
           it(
             `should seek 3s from end and receive video ended event with 2 or less buffered ranges`,
             testSeekOnVOD.bind(null, url, config)
-          ).timeout(90000);
+          );
           // TODO: Seeking to or past VOD duration should result in the video ending
           // it(`should seek on end and receive video ended event`, testSeekEndVOD.bind(null, url));
         }

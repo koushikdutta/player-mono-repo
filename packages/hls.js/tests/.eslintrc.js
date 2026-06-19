@@ -14,7 +14,8 @@ module.exports = {
     before: false,
     beforeEach: false,
     describe: false,
-    it: false,
+    expect: true,
+    sinon: false,
     xit: false,
   },
   rules: {

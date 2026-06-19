@@ -7,10 +7,9 @@ import {
   type LoaderCallbacks,
   type LoaderConfiguration,
   type LoaderContext,
-  LoaderContextType,
   type LoaderResponse,
   type LoaderStats,
-  type PlaylistContextType,
+  PlaylistContextType,
 } from '../types/loader';
 import { AttrList } from '../utils/attr-list';
 import { reassignFragmentLevelIndexes } from '../utils/level-helper';
@@ -26,7 +25,6 @@ import type {
   SteeringManifestLoadedData,
 } from '../types/events';
 import type { MediaAttributes, MediaPlaylist } from '../types/media-playlist';
-import type { NullableNetworkDetails } from '../types/network-details';
 
 export type SteeringManifest = {
   VERSION: 1;
@@ -195,7 +193,7 @@ export default class ContentSteeringController
     const { errorAction } = data;
     if (
       errorAction?.action === NetworkErrorAction.SendAlternateToPenaltyBox &&
-      errorAction.flags & ErrorActionFlags.MoveAllAlternatesMatchingHost
+      errorAction.flags === ErrorActionFlags.MoveAllAlternatesMatchingHost
     ) {
       const levels = this.levels;
       let pathwayPriority = this._pathwayPriority;
@@ -218,21 +216,21 @@ export default class ContentSteeringController
       if (pathwayPriority && pathwayPriority.length > 1) {
         this.updatePathwayPriority(pathwayPriority);
         errorAction.resolved = this.pathwayId !== errorPathway;
-
-        if (
-          !errorAction.resolved &&
-          (data.details !== ErrorDetails.BUFFER_APPEND_ERROR || data.fatal)
-        ) {
-          this.warn(
-            `Could not resolve ${data.details} ("${
-              data.error.message
-            }") with content-steering for Pathway: ${errorPathway} levels: ${
-              levels ? levels.length : levels
-            } priorities: ${stringify(
-              pathwayPriority,
-            )} penalized: ${stringify(this.penalizedPathways)}`,
-          );
-        }
+      }
+      if (data.details === ErrorDetails.BUFFER_APPEND_ERROR && !data.fatal) {
+        // Error will become fatal in buffer-controller when reaching `appendErrorMaxRetry`
+        // Stream-controllers are expected to reduce buffer length even if this is not deemed a QuotaExceededError
+        errorAction.resolved = true;
+      } else if (!errorAction.resolved) {
+        this.warn(
+          `Could not resolve ${data.details} ("${
+            data.error.message
+          }") with content-steering for Pathway: ${errorPathway} levels: ${
+            levels ? levels.length : levels
+          } priorities: ${stringify(
+            pathwayPriority,
+          )} penalized: ${stringify(this.penalizedPathways)}`,
+        );
       }
     }
   }
@@ -321,9 +319,9 @@ export default class ContentSteeringController
     );
     for (let i = 0; i < levels.length; i++) {
       if (
-        (type === LoaderContextType.AUDIO_TRACK &&
+        (type === PlaylistContextType.AUDIO_TRACK &&
           levels[i].hasAudioGroup(groupId)) ||
-        (type === LoaderContextType.SUBTITLE_TRACK &&
+        (type === PlaylistContextType.SUBTITLE_TRACK &&
           levels[i].hasSubtitleGroup(groupId))
       ) {
         return levels[i].pathwayId;
@@ -438,7 +436,6 @@ export default class ContentSteeringController
       url.searchParams.set('_HLS_throughput', '' + throughput);
     }
     const context: LoaderContext = {
-      type: LoaderContextType.STEERING_MANIFEST,
       responseType: 'json',
       url: url.href,
     };
@@ -459,7 +456,7 @@ export default class ContentSteeringController
         response: LoaderResponse,
         stats: LoaderStats,
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
       ) => {
         this.log(`Loaded steering manifest: "${url}"`);
         const steeringData = response.data as SteeringManifest;
@@ -504,7 +501,7 @@ export default class ContentSteeringController
       onError: (
         error: { code: number; text: string },
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
         stats: LoaderStats,
       ) => {
         this.log(
@@ -534,7 +531,7 @@ export default class ContentSteeringController
       onTimeout: (
         stats: LoaderStats,
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
       ) => {
         this.log(`Timeout loading steering manifest (${context.url})`);
         this.scheduleRefresh(this.uri || context.url);
@@ -595,19 +592,21 @@ function performUriReplacement(
   perOptionKey: 'PER-VARIANT-URIS' | 'PER-RENDITION-URIS',
   uriReplacement: UriReplacement,
 ): string {
+  const {
+    HOST: host,
+    PARAMS: params,
+    [perOptionKey]: perOptionUris,
+  } = uriReplacement;
+  let perVariantUri;
   if (stableId) {
-    const { [perOptionKey]: perOptionUris } = uriReplacement;
-    if (perOptionUris) {
-      const perVariantUri = perOptionUris[stableId];
-      if (perVariantUri) {
-        return perVariantUri;
-      }
+    perVariantUri = perOptionUris?.[stableId];
+    if (perVariantUri) {
+      uri = perVariantUri;
     }
   }
-  const { HOST: host, PARAMS: params } = uriReplacement;
   const url = new self.URL(uri);
-  if (host) {
-    url.hostname = host;
+  if (host && !perVariantUri) {
+    url.host = host;
   }
   if (params) {
     Object.keys(params)

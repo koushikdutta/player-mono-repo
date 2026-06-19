@@ -1,4 +1,4 @@
-import { config as chaiConfig, expect, use } from 'chai';
+import chai from 'chai';
 import sinonChai from 'sinon-chai';
 import { LoadStats } from '../../../src/loader/load-stats';
 import M3U8Parser from '../../../src/loader/m3u8-parser';
@@ -9,8 +9,9 @@ import { KeySystemFormats } from '../../../src/utils/mediakeys-helper';
 import type { Fragment, Part } from '../../../src/loader/fragment';
 import type { LevelKey } from '../../../src/loader/level-key';
 
-use(sinonChai);
-chaiConfig.truncateThreshold = 0;
+chai.use(sinonChai);
+chai.config.truncateThreshold = 0;
+const expect = chai.expect;
 
 describe('M3U8Parser', function () {
   it('parses empty manifest returns empty array', function () {
@@ -56,27 +57,6 @@ http://proxy-62.dailymotion.com/sec(3ae40f708f79ca9471f52b86da76a3a8)/video/107/
       'http://proxy-62.dailymotion.com/sec(3ae40f708f79ca9471f52b86da76a3a8)/video/107/282/158282701_mp4_h264_aac_hq.m3u8#cell=core',
     );
     expect(result.sessionData).to.equal(null);
-  });
-
-  it('parses #EXT-X-I-FRAME-STREAM-INF on the last line without a trailing newline', function () {
-    const manifest = `#EXTM3U
-#EXT-X-STREAM-INF:BANDWIDTH=7700000,RESOLUTION=1920x1080,CODECS="avc1.64002a"
-video.m3u8
-#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=300000,CODECS="avc1.64002a",RESOLUTION=1920x1080,URI="iframe.m3u8"`;
-    const result = M3U8Parser.parseMasterPlaylist(
-      manifest,
-      'http://example.com/master.m3u8',
-    );
-    expect(result.playlistParsingError).to.be.null;
-    expect(result.levels).to.have.lengthOf(1);
-    expect(result.iframeVariants).to.have.lengthOf(1);
-    expect(result.iframeVariants[0].bitrate).to.equal(300000);
-    expect(result.iframeVariants[0].width).to.equal(1920);
-    expect(result.iframeVariants[0].height).to.equal(1080);
-    expect(result.iframeVariants[0].videoCodec).to.equal('avc1.64002a');
-    expect(result.iframeVariants[0].url).to.equal(
-      'http://example.com/iframe.m3u8',
-    );
   });
 
   it('parses manifest containing comment', function () {
@@ -884,7 +864,6 @@ lo008ts`;
     expect(result.fragments[9].url).to.equal('http://dummy.com/lo008ts');
     expect(result.fragments[9].byteRangeStartOffset).to.equal(684508);
     expect(result.fragments[9].byteRangeEndOffset).to.equal(817988);
-    expect(result.fragments[9].byteRange).to.deep.equal([684508, 817988]);
   });
 
   it('parse level with #EXT-X-BYTERANGE after #EXTINF', function () {
@@ -942,7 +921,6 @@ lo008ts`;
     expect(result.fragments[9].url).to.equal('http://dummy.com/lo008ts');
     expect(result.fragments[9].byteRangeStartOffset).to.equal(684508);
     expect(result.fragments[9].byteRangeEndOffset).to.equal(817988);
-    expect(result.fragments[9].byteRange).to.deep.equal([684508, 817988]);
   });
 
   it('parse level with #EXT-X-BYTERANGE before #EXT-X-MAP tag', function () {
@@ -990,7 +968,6 @@ lo007.m4v
     expect(result.fragments[2].url).to.equal('http://dummy.com/lo007.m4v');
     expect(result.fragments[2].byteRangeStartOffset).to.equal(64000, '3 start');
     expect(result.fragments[2].byteRangeEndOffset).to.equal(104000, '3 end');
-    expect(result.fragments[2].byteRange).to.deep.equal([64000, 104000]);
   });
 
   it('parse level with #EXT-X-BYTERANGE without offset', function () {
@@ -1026,7 +1003,6 @@ lo007ts`;
     expect(result.fragments[1].byteRangeEndOffset).to.equal(1039452);
     expect(result.fragments[2].byteRangeStartOffset).to.equal(1039452);
     expect(result.fragments[2].byteRangeEndOffset).to.equal(1182520);
-    expect(result.fragments[2].byteRange).to.deep.equal([1039452, 1182520]);
   });
 
   it('parses discontinuity and maintains continuity counter', function () {
@@ -1099,66 +1075,6 @@ lo007ts`;
     expect(result.fragments[3].cc).to.equal(21); // continuity counter should increase around discontinuity
   });
 
-  it('applies EXT-X-DISCONTINUITY-SEQUENCE to all Media Segments event when not declared up top', function () {
-    const level = `#EXTM3U
-#EXT-X-VERSION:6
-#EXT-X-TARGETDURATION:5
-#EXT-X-MEDIA-SEQUENCE:1
-#EXTINF:4
-1.mp4
-#EXT-X-DISCONTINUITY-SEQUENCE:3
-#EXTINF:4
-2.mp4
-#EXTINF:4
-3.mp4`;
-    const details = M3U8Parser.parseLevelPlaylist(
-      level,
-      'http://example.com/hls/index.m3u8',
-      0,
-      PlaylistLevelType.MAIN,
-      0,
-      null,
-    );
-    expect(details.playlistParsingError).to.be.null;
-    details.fragments.forEach((frag) => {
-      expect(frag.cc, `Fragment "${frag.relurl}" discontinuity sequence`).to.eq(
-        3,
-      );
-    });
-  });
-
-  it('does not error when EXT-X-DISCONTINUITY-SEQUENCE appears after EXT-X-SKIP', function () {
-    const level = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36.0
-#EXT-X-MEDIA-SEQUENCE:661
-#EXT-X-SKIP:SKIPPED-SEGMENTS=5054
-#EXT-X-DISCONTINUITY-SEQUENCE:99
-#EXT-X-VERSION:9
-#EXT-X-KEY:METHOD=NONE
-#EXT-X-MAP:URI="https://sample-host/init.m4i"
-#EXT-X-PROGRAM-DATE-TIME:2025-09-23T23:10:56.316Z
-#EXTINF:4.0110,
-https://sample-host/segment1.m4a`;
-    const details = M3U8Parser.parseLevelPlaylist(
-      level,
-      'http://example.com/hls/index.m3u8',
-      0,
-      PlaylistLevelType.MAIN,
-      0,
-      null,
-    );
-    expect(details.playlistParsingError).to.be.null;
-    details.fragments.forEach((frag) => {
-      if (frag) {
-        expect(
-          frag.cc,
-          `Fragment "${frag.relurl}" discontinuity sequence`,
-        ).to.eq(99);
-      }
-    });
-  });
-
   it('parses manifest with one audio track', function () {
     const manifest = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="600k",LANGUAGE="eng",NAME="Audio",AUTOSELECT=YES,DEFAULT=YES,URI="/videos/ZakEbrahim_2014/audio/600k.m3u8?qr=true&preroll=Blank",BANDWIDTH=614400`;
@@ -1168,7 +1084,6 @@ https://sample-host/segment1.m4a`;
       {
         contentSteering: null,
         levels: [],
-        iframeVariants: [],
         playlistParsingError: null,
         sessionData: null,
         sessionKeys: null,
@@ -1349,54 +1264,6 @@ Rollover38803/20160525T064049-01-69844069.ts
     expect(result.fragments[2].programDateTime).to.equal(1464366904000);
   });
 
-  it('parses delta playlists with one #EXT-X-PROGRAM-DATE-TIME after segments', function () {
-    const level = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-MAP:URI="fileSequence1.mp4"
-#EXT-X-SKIP:SKIPPED-SEGMENTS=17
-#EXTINF:6.00000,	
-fileSequence18.m4s
-#EXTINF:6.00000,	
-fileSequence19.m4s
-#EXTINF:6.00000,	
-fileSequence20.m4s
-#EXTINF:6.00000,	
-fileSequence21.m4s
-#EXTINF:6.00000,	
-fileSequence22.m4s
-#EXTINF:6.00000,	
-fileSequence23.m4s
-#EXTINF:6.00000,	
-fileSequence24.m4s
-#EXT-X-PROGRAM-DATE-TIME:2026-05-11T19:03:26.000Z
-`;
-    const result = M3U8Parser.parseLevelPlaylist(
-      level,
-      'http://video.example.com/disc.m3u8',
-      0,
-      PlaylistLevelType.MAIN,
-      0,
-      null,
-    );
-    expect(result.playlistParsingError).to.be.null;
-    expect(result.fragments).to.have.lengthOf(24);
-    expect(result.hasProgramDateTime).to.be.true;
-    expect(result.totalduration).to.equal(144);
-    expect(result.fragments[23].url).to.equal(
-      'http://video.example.com/fileSequence24.m4s',
-    );
-    expect(
-      new Date(result.fragments[23].programDateTime as number).toISOString(),
-    ).to.equal('2026-05-11T19:03:20.000Z');
-    expect(
-      new Date(result.fragments[22].programDateTime as number).toISOString(),
-    ).to.equal('2026-05-11T19:03:14.000Z');
-    expect(
-      new Date(result.fragments[21].programDateTime as number).toISOString(),
-    ).to.equal('2026-05-11T19:03:08.000Z');
-  });
-
   it('parses #EXTINF without a leading digit', function () {
     const level = `#EXTM3U
 #EXT-X-VERSION:3
@@ -1444,7 +1311,6 @@ main.mp4`;
     );
     expect(initSegment?.byteRangeStartOffset).to.equal(0);
     expect(initSegment?.byteRangeEndOffset).to.equal(718);
-    expect(initSegment?.byteRange).to.deep.equal([0, 718]);
     expect(initSegment?.sn).to.equal('initSegment');
   });
 
@@ -2550,7 +2416,7 @@ media_1638278.m4s`;
       .which.has.members([result.fragments[2], result.fragments[6]]);
   });
 
-  it('parses FairPlay KEYID from Widevine or PlayReady EXT-X-KEY tags when available', function () {
+  it('parse KEYID other keys when available', function () {
     const level = `#EXTM3U
 #EXT-X-VERSION:6
 #EXT-X-TARGETDURATION:6
@@ -3343,6 +3209,32 @@ a{$bar}.mp4
   });
 
   describe('Media Playlist sequence tag validation', function () {
+    it('#EXT-X-DISCONTINUITY-SEQUENCE must appear before the first Media Segment', function () {
+      const level = `#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-TARGETDURATION:5
+#EXT-X-MEDIA-SEQUENCE:1
+#EXTINF:4
+1.mp4
+#EXT-X-DISCONTINUITY-SEQUENCE:3
+#EXTINF:4
+2.mp4
+#EXTINF:4
+3.mp4`;
+      const details = M3U8Parser.parseLevelPlaylist(
+        level,
+        'http://example.com/hls/index.m3u8',
+        0,
+        PlaylistLevelType.MAIN,
+        0,
+        null,
+      );
+      expectPlaylistParsingError(
+        details,
+        '#EXT-X-DISCONTINUITY-SEQUENCE must appear before the first Media Segment (#EXT-X-DISCONTINUITY-SEQUENCE:3)',
+      );
+    });
+
     it('#EXT-X-MEDIA-SEQUENCE must appear before the first Media Segment', function () {
       const level = `#EXTM3U
 #EXT-X-VERSION:6
@@ -3366,90 +3258,6 @@ a{$bar}.mp4
         details,
         '#EXT-X-MEDIA-SEQUENCE must appear before the first Media Segment (#EXT-X-MEDIA-SEQUENCE:2)',
       );
-    });
-
-    it('does not error when EXT-X-MEDIA-SEQUENCE is declared after EXT-X-SKIP', function () {
-      const level = `#EXTM3U
-#EXT-X-VERSION:10
-#EXT-X-TARGETDURATION:3
-#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=3.008,CAN-SKIP-UNTIL=35.4
-#EXT-X-PART-INF:PART-TARGET=1.001
-#EXT-X-SKIP:SKIPPED-SEGMENTS=191
-#EXT-X-MEDIA-SEQUENCE:7126
-#EXT-X-MAP:URI="https://sample-host/init.m4s"
-#EXTINF:2.953,
-https://sample-host/1080p_7317.m4v`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://example.com/hls/index.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-      expect(details.playlistParsingError).to.be.null;
-      expect(details.startSN).to.equal(7126);
-      expect(details.skippedSegments).to.equal(191);
-      // 191 skipped placeholders (sn 7126..7316), then the first real segment at sn 7317
-      expect(details.fragments.length).to.equal(192);
-      expect(details.fragments[0]).to.equal(null);
-      expect(details.fragments[190]).to.equal(null);
-      expect(details.fragments[191]?.sn).to.equal(7317);
-    });
-
-    it('errors when a Media Segment precedes EXT-X-SKIP and EXT-X-MEDIA-SEQUENCE', function () {
-      const level = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXTINF:6,
-fileSequence102.ts
-#EXT-X-SKIP:SKIPPED-SEGMENTS=3
-#EXT-X-MEDIA-SEQUENCE:102
-#EXTINF:6,
-fileSequence106.ts`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://example.com/hls/index.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-      expectPlaylistParsingError(
-        details,
-        '#EXT-X-MEDIA-SEQUENCE must appear before the first Media Segment (#EXT-X-MEDIA-SEQUENCE:102)',
-      );
-    });
-
-    it('does not error when EXT-X-SKIP replaces segments after the first Media Segment', function () {
-      const level = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:9
-#EXT-X-SERVER-CONTROL:CAN-SKIP-UNTIL=36
-#EXT-X-MEDIA-SEQUENCE:102
-#EXTINF:6,
-fileSequence102.ts
-#EXT-X-SKIP:SKIPPED-SEGMENTS=3
-#EXTINF:6,
-fileSequence106.ts`;
-      const details = M3U8Parser.parseLevelPlaylist(
-        level,
-        'http://example.com/hls/index.m3u8',
-        0,
-        PlaylistLevelType.MAIN,
-        0,
-        null,
-      );
-      expect(details.playlistParsingError).to.be.null;
-      expect(details.startSN).to.equal(102);
-      expect(details.skippedSegments).to.equal(3);
-      // sn 102, then 3 skipped placeholders (sn 103..105), then sn 106
-      expect(details.fragments.length).to.equal(5);
-      expect(details.fragments[0]?.sn).to.equal(102);
-      expect(details.fragments[1]).to.equal(null);
-      expect(details.fragments[3]).to.equal(null);
-      expect(details.fragments[4]?.sn).to.equal(106);
     });
   });
 });

@@ -16,7 +16,7 @@ can optionally run in a WebWorker environment.
 
 Those modules are:
 
-- **the `Core Entry` (\_./entry)**
+- **the `Core Main` (\_./main)**
 
   Make the link between the "main thread" part of the code and the core.
 

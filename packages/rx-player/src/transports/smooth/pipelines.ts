@@ -19,8 +19,6 @@ import Manifest from "../../manifest/classes";
 import { getMDAT } from "../../parsers/containers/isobmff";
 import type { ICdnMetadata } from "../../parsers/manifest";
 import createSmoothManifestParser from "../../parsers/manifest/smooth";
-import globalScope from "../../utils/global_scope";
-import isNullOrUndefined from "../../utils/is_null_or_undefined";
 import request from "../../utils/request";
 import { strToUtf8, utf8ToStr } from "../../utils/string_parsing";
 import type { CancellationSignal } from "../../utils/task_canceller";
@@ -71,7 +69,11 @@ export default function (transportOptions: ITransportOptions): ITransportPipelin
       const url = manifestData.url ?? parserOptions.originalUrl;
       const { receivedTime: manifestReceivedTime, responseData } = manifestData;
 
-      const documentData = getManifestAsString(responseData);
+      const documentData =
+        typeof responseData === "string"
+          ? new DOMParser().parseFromString(responseData, "text/xml")
+          : (responseData as Document); // TODO find a way to check if Document?
+
       const parserResult = smoothManifestParser(documentData, url, manifestReceivedTime);
 
       const manifest = new Manifest(parserResult, {
@@ -269,7 +271,7 @@ export default function (transportOptions: ITransportOptions): ITransportPipelin
     ):
       | ISegmentParserParsedInitChunk<null>
       | ISegmentParserParsedMediaChunk<ITextTrackSegmentData | null> {
-      const { segment, language, mimeType = "", chosenCodec = "" } = context;
+      const { segment, language, mimeType = "", codecs = "" } = context;
       const isMP4 = isMP4EmbeddedTrack(context.mimeType);
       const { data, isChunked } = loadedSegment;
       let chunkSize: number | undefined;
@@ -339,7 +341,7 @@ export default function (transportOptions: ITransportOptions): ITransportPipelin
               : segment.end;
         }
 
-        const lcCodec = chosenCodec.toLowerCase();
+        const lcCodec = codecs.toLowerCase();
         if (
           mimeType === "application/ttml+xml+mp4" ||
           lcCodec === "stpp" ||
@@ -382,7 +384,7 @@ export default function (transportOptions: ITransportOptions): ITransportPipelin
         }
 
         if (_sdType === undefined) {
-          const lcCodec = chosenCodec.toLowerCase();
+          const lcCodec = codecs.toLowerCase();
           if (lcCodec === "srt") {
             _sdType = "srt";
           } else {
@@ -431,26 +433,4 @@ export default function (transportOptions: ITransportOptions): ITransportPipelin
       },
     },
   };
-}
-
-/**
- * Try to convert a Manifest from an unknown format to a JS string format.
- *
- * Throws if the format cannot be converted.
- * @param {*} manifestSrc
- * @returns {Array.<Object | string>}
- */
-function getManifestAsString(manifestSrc: unknown): string {
-  if (manifestSrc instanceof ArrayBuffer) {
-    return utf8ToStr(new Uint8Array(manifestSrc));
-  } else if (typeof manifestSrc === "string") {
-    return manifestSrc;
-  } else if (
-    !isNullOrUndefined(globalScope.Document) &&
-    manifestSrc instanceof globalScope.Document
-  ) {
-    return manifestSrc.documentElement.outerHTML;
-  } else {
-    throw new Error("Smooth Manifest Parser: Unrecognized Manifest format");
-  }
 }

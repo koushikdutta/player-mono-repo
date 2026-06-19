@@ -1,67 +1,39 @@
-import { config as chaiConfig, expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
-import { findFragmentByPTS } from '../../../src/controller/fragment-finders';
 import InterstitialsController from '../../../src/controller/interstitials-controller';
-import {
-  type InterstitialScheduleItem,
-  segmentToString,
-} from '../../../src/controller/interstitials-schedule';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
 import { TimelineOccupancy } from '../../../src/loader/interstitial-event';
-import { LoadStats } from '../../../src/loader/load-stats';
 import M3U8Parser from '../../../src/loader/m3u8-parser';
 import { Level } from '../../../src/types/level';
 import { PlaylistLevelType } from '../../../src/types/loader';
 import { AttrList } from '../../../src/utils/attr-list';
-import { MockMediaElement } from '../../mocks/mock-media';
+import { MockMediaElement } from '../utils/mock-media';
 import type { HlsConfig } from '../../../src/config';
-import type AbrController from '../../../src/controller/abr-controller';
-import type LatencyController from '../../../src/controller/latency-controller';
-import type LevelController from '../../../src/controller/level-controller';
-import type StreamController from '../../../src/controller/stream-controller';
+import type { InterstitialScheduleItem } from '../../../src/controller/interstitials-schedule';
 import type {
   ComponentAPI,
   NetworkComponentAPI,
 } from '../../../src/types/component-api';
 
-use(sinonChai);
-chaiConfig.truncateThreshold = 0;
+chai.use(sinonChai);
+chai.config.truncateThreshold = 0;
+const expect = chai.expect;
 
 type HlsTestable = Omit<Hls, 'networkControllers' | 'coreComponents'> & {
   coreComponents: ComponentAPI[];
   networkControllers: NetworkComponentAPI[];
   trigger: Hls['trigger'] & sinon.SinonSpy;
-  abrController: AbrController;
-  latencyController: LatencyController;
-  levelController: LevelController;
-  streamController: StreamController;
 };
 
 class HLSTestPlayer extends Hls {
   constructor(config: Partial<HlsConfig>) {
     super(config);
     const hlsTestable = this as unknown as HlsTestable;
-    hlsTestable.networkControllers.forEach((component) => {
-      if (
-        component !== hlsTestable.streamController &&
-        component !== hlsTestable.levelController
-      ) {
-        component.destroy();
-      }
-    });
+    hlsTestable.networkControllers.forEach((component) => component.destroy());
     hlsTestable.networkControllers.length = 0;
-    hlsTestable.networkControllers.push(hlsTestable.streamController);
-    hlsTestable.coreComponents.forEach((component) => {
-      if (
-        component !== hlsTestable.abrController &&
-        component !== hlsTestable.latencyController &&
-        component !== (hlsTestable.streamController as any).fragmentTracker
-      ) {
-        component.destroy();
-      }
-    });
+    hlsTestable.coreComponents.forEach((component) => component.destroy());
     hlsTestable.coreComponents.length = 0;
     hlsTestable.on(Events.MEDIA_ATTACHING, (t, data) => {
       data.media.src = '';
@@ -80,17 +52,16 @@ function expectItemToHaveProperties(
   schedule: InterstitialScheduleItem[],
   itemIndex: number,
   expected: Record<string, number | string | object | null>,
-  note?: string,
 ) {
   const item = schedule[itemIndex];
   Object.keys(expected).forEach((key) => {
     // Use deep equals on all properties except for InterstitialEvents ('event' and 'nextEvent')
     if (key === 'event' || key === 'nextEvent' || key === 'previousEvent') {
-      expect(item, `${note || 'properties'}: Schedule Index ${itemIndex}`)
+      expect(item, 'Schedule Index ' + itemIndex)
         .to.be.an('object')
         .which.has.property(key);
       const debug =
-        `${note || 'properties'}: Schedule Index ${itemIndex} ['${key}']:` +
+        `Schedule Index ${itemIndex} ['${key}']:` +
         JSON.stringify(
           item,
           (key, value) =>
@@ -106,12 +77,12 @@ function expectItemToHaveProperties(
         expect(item[key], debug).includes(expectedValue);
       }
     } else {
-      expect(item, `${note || 'properties'}: Schedule Index ${itemIndex}`)
+      expect(item, 'Schedule Index ' + itemIndex)
         .to.be.an('object')
         .which.has.property(key)
         .which.deep.equals(
           expected[key],
-          `${note || 'properties'}: Schedule Index ${itemIndex} ['${key}']:` +
+          `Schedule Index ${itemIndex} ['${key}']:` +
             JSON.stringify(
               item,
               (key, value) =>
@@ -119,11 +90,7 @@ function expectItemToHaveProperties(
                 key === 'previousEvent' ||
                 key === 'event'
                   ? `${key} <${value ? value.identifier : value}>`
-                  : typeof value !== 'number'
-                    ? value
-                    : Number.isFinite(value)
-                      ? value
-                      : `<${value}>`,
+                  : value,
               2,
             ),
         );
@@ -134,17 +101,11 @@ function expectItemToHaveProperties(
 function expectScheduleToInclude(
   schedule: InterstitialScheduleItem[],
   itemAssertions: Record<string, number | string | object | null>[],
-  note?: string,
 ) {
-  note = `${note || 'schedule-length'}: ${scheduleToString(schedule)}`;
-  expect(schedule, note).to.have.lengthOf(itemAssertions.length);
+  expect(schedule).to.have.lengthOf(itemAssertions.length);
   itemAssertions.forEach((assertion, i) => {
-    expectItemToHaveProperties(schedule, i, assertion, note);
+    expectItemToHaveProperties(schedule, i, assertion);
   });
-}
-
-function scheduleToString(schedule: InterstitialScheduleItem[]) {
-  return schedule.map((item) => segmentToString(item)).join(', ');
 }
 
 describe('InterstitialsController', function () {
@@ -168,25 +129,6 @@ describe('InterstitialsController', function () {
   }
 
   function setLoadedLevelDetails(playlist: string) {
-    const attrs = new AttrList({});
-    const level = new Level({
-      name: '',
-      url: '',
-      attrs,
-      bitrate: 0,
-    });
-
-    (hls.streamController as any).levels = [level];
-    (hls.levelController as any)._levels[0] = level;
-
-    // onManifestLoaded with autoStartLoaded kicks off loading
-    if (!hls.loadingEnabled) {
-      hls.startLoad(-1);
-    }
-
-    (hls.levelController as any).currentLevelIndex = 0;
-    (hls.levelController as any).currentLevel = level;
-
     const details = M3U8Parser.parseLevelPlaylist(
       playlist,
       'http://example.com/playlist.m3u8',
@@ -195,21 +137,22 @@ describe('InterstitialsController', function () {
       0,
       null,
     );
-    const timeSinceLoadedStub = sinon.stub(details, 'age');
-    timeSinceLoadedStub.get(() => 0);
     expect(details.playlistParsingError).to.equal(null);
-
+    const attrs = new AttrList({});
+    const level = new Level({
+      name: '',
+      url: '',
+      attrs,
+      bitrate: 0,
+    });
     level.details = details;
-
-    hls.trigger(Events.LEVEL_LOADED, {
+    (hls as any).levelController._levels[0] = level;
+    (hls as any).streamController.startPosition = details.live
+      ? details.totalduration - details.targetduration * 3
+      : 0;
+    hls.trigger(Events.LEVEL_UPDATED, {
       details,
-      levelInfo: level,
       level: 0,
-      id: 0,
-      stats: new LoadStats(),
-      networkDetails: null,
-      deliveryDirectives: null,
-      withoutMultiVariant: false,
     });
     return details;
   }
@@ -231,7 +174,6 @@ describe('InterstitialsController', function () {
       HLSTestPlayer,
     );
     sandbox.spy(hls, 'trigger');
-    sandbox.stub(hls.streamController as any, 'loadFragment');
   });
 
   afterEach(function () {
@@ -255,17 +197,17 @@ fileSequence4.ts
       attachMediaToHls();
       hls.trigger.resetHistory();
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      const schedule = interstitials.schedule;
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
+      const schedule = insterstitials.schedule;
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex');
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
       expect(schedule).is.an('array').which.has.lengthOf(2);
-      const interstitialEvent = interstitials.events[0];
+      const interstitialEvent = insterstitials.events[0];
       expect(interstitialEvent.identifier).to.equal('0');
       expect(interstitialEvent.restrictions.jump).to.equal(true);
       expect(interstitialEvent.restrictions.skip).to.equal(true);
@@ -308,8 +250,6 @@ fileSequence4.ts
       const eventsTriggered = getTriggerCalls();
       expect(eventsTriggered).to.deep.equal(
         [
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
           Events.LEVEL_UPDATED,
           Events.INTERSTITIALS_UPDATED,
           Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
@@ -338,13 +278,13 @@ fileSequence3.ts
 fileSequence4.ts
 #EXT-X-ENDLIST`;
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      const events = interstitials.events;
-      const schedule = interstitials.schedule;
+      const events = insterstitials.events;
+      const schedule = insterstitials.schedule;
       expect(events).is.an('array').which.has.lengthOf(5);
       expect(schedule)
         .is.an('array')
@@ -521,13 +461,13 @@ fileSequence2.ts
 fileSequence3.ts
 #EXT-X-ENDLIST`;
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      const events = interstitials.events;
-      const schedule = interstitials.schedule;
+      const events = insterstitials.events;
+      const schedule = insterstitials.schedule;
       expect(events).is.an('array').which.has.lengthOf(5);
       const scheduleDebugString = `Schedule items: ${schedule.map((item) => `[${item.event ? 'I' : 'P'}:${item.start}-${item.end}]`).join(', ')}`;
       expect(schedule)
@@ -763,20 +703,20 @@ fileSequence3.mp4
       attachMediaToHls();
       hls.trigger.resetHistory();
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      const schedule = interstitials.schedule;
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-      expect(interstitials.events).is.an('array').which.has.lengthOf(2);
+      const schedule = insterstitials.schedule;
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex');
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(2);
       expect(schedule).is.an('array').which.has.lengthOf(4);
-      expect(interstitials.events[0].identifier).to.equal('ad1');
-      expect(interstitials.events[1].identifier).to.equal('ad2');
-      expect(interstitials.events[0]).to.equal(schedule[0].event);
-      expect(interstitials.events[1]).to.equal(schedule[2].event);
+      expect(insterstitials.events[0].identifier).to.equal('ad1');
+      expect(insterstitials.events[1].identifier).to.equal('ad2');
+      expect(insterstitials.events[0]).to.equal(schedule[0].event);
+      expect(insterstitials.events[1]).to.equal(schedule[2].event);
 
       expectScheduleToInclude(schedule, [
         {
@@ -864,17 +804,17 @@ fileSequence2.mp4
 fileSequence3.mp4
 #EXT-X-ENDLIST`;
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      const schedule = interstitials.schedule;
-      expect(interstitials.events).is.an('array').which.has.lengthOf(2);
+      const schedule = insterstitials.schedule;
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(2);
       expect(schedule).is.an('array').which.has.lengthOf(2);
-      expect(interstitials.events[0].identifier).to.equal('ad1');
-      expect(interstitials.events[1].identifier).to.equal('ad2');
-      expect(interstitials.events[0]).to.equal(schedule[0].event);
+      expect(insterstitials.events[0].identifier).to.equal('ad1');
+      expect(insterstitials.events[1].identifier).to.equal('ad2');
+      expect(insterstitials.events[0]).to.equal(schedule[0].event);
 
       expectScheduleToInclude(schedule, [
         {
@@ -924,13 +864,13 @@ fileSequence3.ts
 fileSequence4.ts
 #EXT-X-ENDLIST`;
         setLoadedLevelDetails(playlist);
-        const interstitials = interstitialsController.interstitialsManager;
-        if (!interstitials) {
-          expect(interstitials, 'interstitialsManager').to.be.an('object');
+        const insterstitials = interstitialsController.interstitialsManager;
+        if (!insterstitials) {
+          expect(insterstitials, 'interstitialsManager').to.be.an('object');
           return;
         }
-        const schedule = interstitials.schedule;
-        const events = interstitials.events;
+        const schedule = insterstitials.schedule;
+        const events = insterstitials.events;
         expect(events).is.an('array').which.has.lengthOf(1);
         expect(schedule).is.an('array').which.has.lengthOf(2);
         expect(events[0]).to.deep.include({
@@ -939,10 +879,10 @@ fileSequence4.ts
           supplementsPrimary: false,
           contentMayVary: true,
         });
-        expect(interstitials.primary).to.include({
+        expect(insterstitials.primary).to.include({
           duration: 12,
         });
-        expect(interstitials.integrated).to.include({
+        expect(insterstitials.integrated).to.include({
           duration: 4,
         });
         expectScheduleToInclude(schedule, [
@@ -1016,13 +956,13 @@ fileSequence4.ts
           },
         ];
         setLoadedLevelDetails(playlist);
-        const interstitials = interstitialsController.interstitialsManager;
-        if (!interstitials) {
-          expect(interstitials, 'interstitialsManager').to.be.an('object');
+        const insterstitials = interstitialsController.interstitialsManager;
+        if (!insterstitials) {
+          expect(insterstitials, 'interstitialsManager').to.be.an('object');
           return;
         }
-        const schedule = interstitials.schedule;
-        const events = interstitials.events;
+        const schedule = insterstitials.schedule;
+        const events = insterstitials.events;
         expect(events).is.an('array').which.has.lengthOf(4);
         expect(schedule).is.an('array').which.has.lengthOf(5);
         eventAssertions.forEach((assertions, i) => {
@@ -1031,10 +971,10 @@ fileSequence4.ts
             assertions,
           );
         });
-        expect(interstitials.primary).to.include({
+        expect(insterstitials.primary).to.include({
           duration: 12,
         });
-        expect(interstitials.integrated).to.include({
+        expect(insterstitials.integrated).to.include({
           duration: 64,
         });
         expectScheduleToInclude(schedule, [
@@ -1147,26 +1087,21 @@ fileSequence5.mp4`;
 
     it('should begin preroll on attach', function () {
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(2);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(4);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(2);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(4);
       const callsWithPrerollBeforeAttach = getTriggerCalls();
       expect(callsWithPrerollBeforeAttach).to.deep.equal(
-        [
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
-          Events.LEVEL_UPDATED,
-          Events.INTERSTITIALS_UPDATED,
-        ],
+        [Events.LEVEL_UPDATED, Events.INTERSTITIALS_UPDATED],
         `Actual events before attach`,
       );
       hls.trigger.resetHistory();
-      expect(interstitials.bufferingIndex).to.equal(-1, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(-1, 'playingIndex');
+      expect(insterstitials.bufferingIndex).to.equal(-1, 'bufferingIndex');
+      expect(insterstitials.playingIndex).to.equal(-1, 'playingIndex');
       attachMediaToHls();
       const callsWithPrerollAfterAttach = getTriggerCalls();
       const expectedEvents = [
@@ -1177,23 +1112,23 @@ fileSequence5.mp4`;
         Events.INTERSTITIAL_STARTED,
         Events.INTERSTITIAL_ASSET_STARTED,
         Events.MEDIA_DETACHING,
-        Events.MEDIA_DETACHED,
       ];
       expect(callsWithPrerollAfterAttach).to.deep.equal(
         expectedEvents,
         `Actual events after attach`,
       );
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-      expect(interstitials.interstitialPlayer, `interstitialPlayer`).to.include(
-        {
-          playingIndex: 0,
-          currentTime: 0,
-          duration: 37,
-        },
-      );
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex');
       expect(
-        interstitials.interstitialPlayer?.scheduleItem?.event,
+        insterstitials.interstitialPlayer,
+        `interstitialPlayer`,
+      ).to.include({
+        playingIndex: 0,
+        currentTime: 0,
+        duration: 37,
+      });
+      expect(
+        insterstitials.interstitialPlayer?.scheduleItem?.event,
         `interstitialPlayer.scheduleItem`,
       ).to.include({ identifier: 'pre' });
     });
@@ -1216,20 +1151,18 @@ fileSequence3.mp4
       attachMediaToHls();
 
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(2);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(2);
       const callsBeforeAttach = getTriggerCalls();
       expect(callsBeforeAttach).to.deep.equal(
         [
           Events.MEDIA_ATTACHING,
           Events.MEDIA_ATTACHED,
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
           Events.LEVEL_UPDATED,
           Events.INTERSTITIALS_UPDATED,
           Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
@@ -1239,17 +1172,17 @@ fileSequence3.mp4
         `Actual events before asset-list`,
       );
       hls.trigger.resetHistory();
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(0, 'timelinePos a');
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex a');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex a');
+      expect(insterstitials.primary.currentTime).to.equal(0, 'timelinePos a');
 
       // Load empty asset-list
-      const interstitial = interstitials.events[0];
+      const interstitial = insterstitials.events[0];
       interstitial.assetListResponse = { ASSETS: [] };
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const callsAfterAttach = getTriggerCalls();
       expect(callsAfterAttach).to.deep.equal(
@@ -1262,9 +1195,9 @@ fileSequence3.mp4
         ],
         `Actual events after asset-list`,
       );
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(5, 'timelinePos b');
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex b');
+      expect(insterstitials.primary.currentTime).to.equal(5, 'timelinePos b');
     });
 
     it('should handle empty asset-lists without resume offset, ignoring date range tag duration', function () {
@@ -1285,20 +1218,18 @@ fileSequence3.mp4
       attachMediaToHls();
 
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(2);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(2);
       const callsBeforeAttach = getTriggerCalls();
       expect(callsBeforeAttach).to.deep.equal(
         [
           Events.MEDIA_ATTACHING,
           Events.MEDIA_ATTACHED,
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
           Events.LEVEL_UPDATED,
           Events.INTERSTITIALS_UPDATED,
           Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
@@ -1308,17 +1239,17 @@ fileSequence3.mp4
         `Actual events before asset-list`,
       );
       hls.trigger.resetHistory();
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(0, 'timelinePos a');
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex a');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex a');
+      expect(insterstitials.primary.currentTime).to.equal(0, 'timelinePos a');
 
       // Load empty asset-list
-      const interstitial = interstitials.events[0];
+      const interstitial = insterstitials.events[0];
       interstitial.assetListResponse = { ASSETS: [] };
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const callsAfterAttach = getTriggerCalls();
       expect(callsAfterAttach).to.deep.equal(
@@ -1331,9 +1262,9 @@ fileSequence3.mp4
         ],
         `Actual events after asset-list`,
       );
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex b');
+      expect(insterstitials.primary.currentTime).to.equal(
         0,
         'playback should resume primary at 0 because no interstitial played',
       );
@@ -1362,26 +1293,21 @@ fileSequence6.mp4`;
 
       // Loaded playlist (before attaching media)
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(3);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(3);
       const eventsBeforeAttach = getTriggerCalls();
       expect(eventsBeforeAttach).to.deep.equal(
-        [
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
-          Events.LEVEL_UPDATED,
-          Events.INTERSTITIALS_UPDATED,
-        ],
+        [Events.LEVEL_UPDATED, Events.INTERSTITIALS_UPDATED],
         `Actual events before attach`,
       );
-      expect(interstitials.bufferingIndex).to.equal(-1, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(-1, 'playingIndex');
-      expect(interstitials.primary.currentTime).to.equal(0, 'timelinePos');
+      expect(insterstitials.bufferingIndex).to.equal(-1, 'bufferingIndex');
+      expect(insterstitials.playingIndex).to.equal(-1, 'playingIndex');
+      expect(insterstitials.primary.currentTime).to.equal(0, 'timelinePos');
 
       // Attach media
       hls.trigger.resetHistory();
@@ -1398,20 +1324,20 @@ fileSequence6.mp4`;
         expectedEvents,
         `Actual events after attach`,
       );
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(30, 'timelinePos a');
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex a');
+      expect(insterstitials.primary.currentTime).to.equal(30, 'timelinePos a');
 
       // Load asset-list
       hls.trigger.resetHistory();
-      const interstitial = interstitials.events[0];
+      const interstitial = insterstitials.events[0];
       interstitial.assetListResponse = {
         ASSETS: [{ URI: '', DURATION: '10' }],
       };
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const callsAfterAttach = getTriggerCalls();
       expect(callsAfterAttach).to.deep.equal(
@@ -1420,14 +1346,13 @@ fileSequence6.mp4`;
           Events.INTERSTITIAL_ASSET_PLAYER_CREATED,
           Events.INTERSTITIAL_ASSET_STARTED,
           Events.MEDIA_DETACHING,
-          Events.MEDIA_DETACHED,
         ],
         `Actual events after asset-list`,
       );
 
       // skip to end of interstitial
       hls.trigger.resetHistory();
-      interstitials.skip();
+      insterstitials.skip();
       const eventsAfterSkip = getTriggerCalls();
       const expectedSkipEvents = [
         Events.INTERSTITIAL_ASSET_ENDED,
@@ -1442,9 +1367,9 @@ fileSequence6.mp4`;
         expectedSkipEvents,
         `Actual events after skip`,
       );
-      expect(interstitials.bufferingIndex).to.equal(2, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(2, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(
+      expect(insterstitials.bufferingIndex).to.equal(2, 'bufferingIndex b');
+      expect(insterstitials.playingIndex).to.equal(2, 'playingIndex b');
+      expect(insterstitials.primary.currentTime).to.equal(
         interstitial.appendInPlace ? 40.001 : 40,
         'timelinePos b',
       );
@@ -1495,40 +1420,38 @@ fileSequence6.mp4`;
       // Loaded playlist
       hls.trigger.resetHistory();
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(3);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(3);
       const eventsAfterPlaylist = getTriggerCalls();
       expect(eventsAfterPlaylist).to.deep.equal(
         [
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
           Events.LEVEL_UPDATED,
           Events.INTERSTITIALS_UPDATED,
           Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
           Events.ASSET_LIST_LOADING,
           Events.INTERSTITIAL_STARTED,
         ],
-        `Actual events after playlist loaded`,
+        `Actual events before attach`,
       );
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(30, 'timelinePos a');
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex a');
+      expect(insterstitials.primary.currentTime).to.equal(30, 'timelinePos a');
 
       // Load asset-list
       hls.trigger.resetHistory();
-      const interstitial = interstitials.events[0];
+      const interstitial = insterstitials.events[0];
       interstitial.assetListResponse = {
         ASSETS: [{ URI: '', DURATION: '10' }],
       };
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const callsAfterAttach = getTriggerCalls();
       expect(callsAfterAttach).to.deep.equal(
@@ -1537,14 +1460,13 @@ fileSequence6.mp4`;
           Events.INTERSTITIAL_ASSET_PLAYER_CREATED,
           Events.INTERSTITIAL_ASSET_STARTED,
           Events.MEDIA_DETACHING,
-          Events.MEDIA_DETACHED,
         ],
         `Actual events after asset-list`,
       );
 
       // skip to end of interstitial
       hls.trigger.resetHistory();
-      interstitials.skip();
+      insterstitials.skip();
       const eventsAfterSkip = getTriggerCalls();
       const expectedSkipEvents = [
         Events.INTERSTITIAL_ASSET_ENDED,
@@ -1559,11 +1481,11 @@ fileSequence6.mp4`;
         `Actual events after skip`,
       );
       // Removing the CUE="ONCE" interstitial changes the `schedule` items, but does not remove it from `events`
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(40, 'timelinePos b');
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.bufferingIndex).to.equal(0, 'bufferingIndex b');
+      expect(insterstitials.playingIndex).to.equal(0, 'playingIndex b');
+      expect(insterstitials.primary.currentTime).to.equal(40, 'timelinePos b');
     });
 
     it('should report correct playhead position in event callbacks between items and assets', function () {
@@ -1836,12 +1758,7 @@ fileSequence6.mp4
       expect(im.schedule).is.an('array').which.has.lengthOf(3);
       const eventsBeforeAttach = getTriggerCalls();
       expect(eventsBeforeAttach).to.deep.equal(
-        [
-          Events.LEVEL_SWITCHING,
-          Events.LEVEL_LOADED,
-          Events.LEVEL_UPDATED,
-          Events.INTERSTITIALS_UPDATED,
-        ],
+        [Events.LEVEL_UPDATED, Events.INTERSTITIALS_UPDATED],
         `Actual events before attach`,
       );
       expect(im.bufferingIndex).to.equal(-1, 'bufferingIndex');
@@ -1911,7 +1828,7 @@ fileSequence6.mp4
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const callsAfterAssetsLoaded = getTriggerCalls();
       expect(callsAfterAssetsLoaded).to.deep.equal(
@@ -1922,7 +1839,6 @@ fileSequence6.mp4
           Events.INTERSTITIAL_ASSET_PLAYER_CREATED,
           Events.INTERSTITIAL_ASSET_STARTED,
           Events.MEDIA_DETACHING,
-          Events.MEDIA_DETACHED,
         ],
         `Actual events after asset-list`,
       );
@@ -2039,13 +1955,13 @@ fileSequence6.mp4`;
 
       // Loaded playlist (before attaching media)
       setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
+      const insterstitials = interstitialsController.interstitialsManager;
+      if (!insterstitials) {
+        expect(insterstitials, 'interstitialsManager').to.be.an('object');
         return;
       }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(3);
+      expect(insterstitials.events).is.an('array').which.has.lengthOf(1);
+      expect(insterstitials.schedule).is.an('array').which.has.lengthOf(3);
 
       // Capture asset-list request
       const loadSpy = sandbox.spy(hls.config.loader.prototype, 'load');
@@ -2062,11 +1978,6 @@ fileSequence6.mp4`;
         Events.ASSET_LIST_LOADING,
         Events.INTERSTITIAL_STARTED,
       ];
-      expect(eventsAfterAttach).to.deep.equal(
-        expectedEvents,
-        `Actual events after attach`,
-      );
-
       expect(loadSpy).calledOnce;
       const assetListUrl = loadSpy.getCalls()[0].args[0].url;
       expect(
@@ -2075,21 +1986,24 @@ fileSequence6.mp4`;
       ).to.equal(
         `https://example.com/mid.json?_HLS_primary_id=${primaryId}&_HLS_start_offset=10`,
       );
-
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(30, 'timelinePos a');
+      expect(eventsAfterAttach).to.deep.equal(
+        expectedEvents,
+        `Actual events after attach`,
+      );
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex a');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex a');
+      expect(insterstitials.primary.currentTime).to.equal(30, 'timelinePos a');
 
       // Load asset-list
       hls.trigger.resetHistory();
-      const interstitial = interstitials.events[0];
+      const interstitial = insterstitials.events[0];
       interstitial.assetListResponse = {
         ASSETS: [{ URI: 'https://example.com/midroll.m3u8', DURATION: '30' }],
       };
       hls.trigger(Events.ASSET_LIST_LOADED, {
         event: interstitial,
         assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
+        networkDetails: {},
       });
       const eventsAfterAssetListLoaded = getTriggerCalls();
       expect(eventsAfterAssetListLoaded).to.deep.equal(
@@ -2098,861 +2012,33 @@ fileSequence6.mp4`;
           Events.INTERSTITIAL_ASSET_PLAYER_CREATED,
           Events.INTERSTITIAL_ASSET_STARTED,
           Events.MEDIA_DETACHING,
-          Events.MEDIA_DETACHED,
         ],
         `Actual events after asset-list`,
       );
-      expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(1, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(30, 'timelinePos b');
-      expect(interstitials.interstitialPlayer, `interstitialPlayer`).to.include(
-        {
-          playingIndex: 0,
-          currentTime: 0,
-          duration: 30,
-        },
-      );
+      expect(insterstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
+      expect(insterstitials.playingIndex).to.equal(1, 'playingIndex b');
+      expect(insterstitials.primary.currentTime).to.equal(30, 'timelinePos b');
       expect(
-        interstitials.interstitialPlayer?.scheduleItem?.event,
+        insterstitials.interstitialPlayer,
+        `interstitialPlayer`,
+      ).to.include({
+        playingIndex: 0,
+        currentTime: 0,
+        duration: 30,
+      });
+      expect(
+        insterstitials.interstitialPlayer?.scheduleItem?.event,
         `interstitialPlayer.scheduleItem`,
       ).to.include({ identifier: 'mid-live' });
       expect(
-        interstitials.interstitialPlayer?.assetPlayers,
+        insterstitials.interstitialPlayer?.assetPlayers,
         `interstitialPlayer.assetPlayers[]`,
       ).to.have.lengthOf(1);
       expect(
-        interstitials.interstitialPlayer?.assetPlayers[0]?.hls?.url,
+        insterstitials.interstitialPlayer?.assetPlayers[0]?.hls?.url,
         `interstitialPlayer.assetPlayers[0].hls.url`,
       ).to.equal(
         `https://example.com/midroll.m3u8?_HLS_primary_id=${primaryId}`,
-      );
-    });
-
-    it('establishing program start without interstitials', function () {
-      const playlist = `#EXTM3U
-#EXT-X-TARGETDURATION:3
-#EXT-X-VERSION:7
-#EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-PROGRAM-DATE-TIME:2024-02-23T15:00:00.000Z
-#EXT-X-MAP:URI="fileSequence0.mp4"
-#EXTINF:2,	
-fileSequence1.mp4
-#EXTINF:1.997,	
-fileSequence2.mp4
-#EXTINF:2.017,	
-fileSequence3.mp4`;
-
-      hls.trigger.resetHistory();
-      attachMediaToHls();
-      setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
-        return;
-      }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(0);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(1);
-
-      const eventsAfterAttach = getTriggerCalls();
-      const expectedEvents = [
-        Events.MEDIA_ATTACHING,
-        Events.MEDIA_ATTACHED,
-        Events.LEVEL_SWITCHING,
-        Events.LEVEL_LOADED,
-        Events.LEVEL_UPDATED,
-        Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
-      ];
-      expect(eventsAfterAttach).to.deep.equal(
-        expectedEvents,
-        `Actual events after attach`,
-      );
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex a');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex a');
-      expect(interstitials.primary.currentTime).to.equal(0, 'timelinePos a');
-    });
-
-    it('establishing program start with a short playlist and interstitials', function () {
-      const playlist = `#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:3
-#EXT-X-MEDIA-SEQUENCE:266
-#EXT-X-DISCONTINUITY-SEQUENCE:0
-#EXT-X-PROGRAM-DATE-TIME:2026-04-11T14:23:05.069Z
-#EXT-X-DATERANGE:ID="ad1",CLASS="com.apple.hls.interstitial",START-DATE="2026-04-11T14:23:11.402Z",DURATION=23.000,X-ASSET-URI="https://example.com/ad1.m3u8",X-RESTRICT="SKIP,JUMP"
-#EXTINF:2.0,
-media_w507366714_266.ts
-#EXTINF:1.997,
-media_w507366714_267.ts
-#EXTINF:2.017,
-media_w507366714_268.ts`;
-
-      hls.trigger.resetHistory();
-      attachMediaToHls();
-      setLoadedLevelDetails(playlist);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
-        return;
-      }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(1);
-      expect(interstitials.schedule).is.an('array').which.has.lengthOf(3);
-
-      const eventsAfterAttach = getTriggerCalls();
-      const expectedEvents = [
-        Events.MEDIA_ATTACHING,
-        Events.MEDIA_ATTACHED,
-        Events.LEVEL_SWITCHING,
-        Events.LEVEL_LOADED,
-        Events.LEVEL_UPDATED,
-        Events.INTERSTITIALS_UPDATED,
-        Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY,
-      ];
-      expect(eventsAfterAttach).to.deep.equal(
-        expectedEvents,
-        `Actual events after attach`,
-      );
-
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(0, 'timelinePos b');
-    });
-  });
-
-  describe('#7845 Live start following preroll', function () {
-    describe('resumes at live-edge', function () {
-      const playlist = `#EXTM3U
-#EXT-X-TARGETDURATION:6
-#EXT-X-VERSION:7
-#EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-PROGRAM-DATE-TIME:2024-02-23T15:00:00.000Z
-#EXT-X-DATERANGE:ID="pre-resume-at-live",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:00.000Z",CUE="PRE,ONCE",DURATION=15,X-ASSET-URI="https://example.com/pre.m3u8?_HLS_interstitial_id=pre-resume-at-live"
-#EXT-X-MAP:URI="fileSequence0.mp4"
-#EXTINF:6.000,	
-fileSequence1.mp4
-#EXTINF:6.000,	
-fileSequence2.mp4
-#EXTINF:6.000,	
-fileSequence3.mp4
-#EXTINF:6.000,	
-fileSequence4.mp4
-#EXT-X-DATERANGE:ID="mid-starts-at-24",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:24.000Z",X-TIMELINE-OCCUPIES="RANGE",DURATION=10,X-ASSET-LIST="https://example.com/mid-list.json?_HLS_interstitial_id=mid-starts-at-24"
-#EXTINF:6.000,	
-fileSequence5.mp4
-#EXTINF:6.000,	
-fileSequence6.mp4
-#EXTINF:6.000,	
-fileSequence7.mp4
-#EXTINF:6.000,	
-fileSequence8.mp4`;
-
-      it('should include _HLS_start_offset in midroll asset-list request, following preroll with implicit resumption offset', function () {
-        setLoadedLevelDetails(playlist);
-        const interstitials = interstitialsController.interstitialsManager;
-        if (!interstitials) {
-          expect(interstitials, 'interstitialsManager').to.be.an('object');
-          return;
-        }
-        expect(interstitials.bufferingIndex).to.equal(-1, 'bufferingIndex');
-        expect(interstitials.playingIndex).to.equal(-1, 'playingIndex');
-        expect(interstitials.events).is.an('array').which.has.lengthOf(2);
-        expectScheduleToInclude(
-          interstitials.schedule,
-          [
-            {
-              event: {
-                identifier: 'pre-resume-at-live',
-              },
-              start: 0,
-              end: 30,
-              playout: { start: 0, end: 15 },
-              integrated: { start: 0, end: 0 },
-            },
-            {
-              event: {
-                identifier: 'mid-starts-at-24',
-              },
-              start: 24,
-              end: 34,
-              playout: { start: 15, end: 25 },
-              integrated: { start: 0, end: 10 },
-            },
-            {
-              previousEvent: {
-                identifier: 'mid-starts-at-24',
-              },
-              nextEvent: null,
-              start: 34,
-              end: Infinity,
-              playout: { start: 25, end: Infinity },
-              integrated: { start: 10, end: Infinity },
-            },
-          ],
-          'before-preroll',
-        );
-
-        attachMediaToHls();
-        expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-        expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-        expect(
-          interstitials.interstitialPlayer,
-          `interstitialPlayer`,
-        ).to.include({
-          playingIndex: 0,
-          currentTime: 0,
-          duration: 15,
-        });
-        expect(
-          interstitials.interstitialPlayer?.scheduleItem?.event,
-          `interstitialPlayer.scheduleItem`,
-        ).to.include({ identifier: 'pre-resume-at-live' });
-
-        expect(interstitials.events[1].assetListLoader).to.equal(undefined);
-
-        // Capture asset-list request
-        const loadSpy = sandbox.spy(hls.config.loader.prototype, 'load');
-        const primaryId = hls.sessionId;
-
-        // skip preroll to advance schedule
-        interstitials.skip();
-
-        expect(loadSpy).calledOnce;
-        const assetListUrl = loadSpy.getCalls()[0].args[0].url;
-        expect(
-          assetListUrl,
-          '_HLS_primary_id and _HLS_start_offset match',
-        ).to.equal(
-          `https://example.com/mid-list.json?_HLS_interstitial_id=mid-starts-at-24&_HLS_primary_id=${primaryId}&_HLS_start_offset=6`,
-        );
-
-        // Removing the CUE="ONCE" interstitial changes the `schedule` items, but does not remove it from `events`
-        expect(interstitials.events).is.an('array').which.has.lengthOf(2);
-        expectScheduleToInclude(
-          interstitials.schedule,
-          [
-            {
-              previousEvent: null,
-              nextEvent: {
-                identifier: 'mid-starts-at-24',
-              },
-              start: 0,
-              end: 24,
-              playout: { start: 0, end: 24 },
-              integrated: { start: 0, end: 24 },
-            },
-            {
-              event: {
-                identifier: 'mid-starts-at-24',
-              },
-              start: 24,
-              end: 34,
-              playout: { start: 24, end: 34 },
-              integrated: { start: 24, end: 34 },
-            },
-            {
-              previousEvent: {
-                identifier: 'mid-starts-at-24',
-              },
-              nextEvent: null,
-              start: 34,
-              end: Infinity,
-              playout: { start: 34, end: Infinity },
-              integrated: { start: 34, end: Infinity },
-            },
-          ],
-          'after-preroll',
-        );
-        expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
-        expect(interstitials.playingIndex).to.equal(1, 'playingIndex b');
-        expect(interstitials.primary.currentTime).to.equal(30, 'timelinePos b');
-      });
-    });
-
-    describe('resumes at X-RESUME-OFFSET=15 (t + 15)', function () {
-      const playlist = `#EXTM3U
-#EXT-X-TARGETDURATION:10
-#EXT-X-VERSION:7
-#EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-PROGRAM-DATE-TIME:2024-02-23T15:00:00.000Z
-#EXT-X-DATERANGE:ID="pre-resume-at-t15",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:00.000Z",CUE="PRE,ONCE",DURATION=15,X-RESUME-OFFSET=15,X-ASSET-URI="https://example.com/pre.m3u8?_HLS_interstitial_id=pre-resume-at-t15"
-#EXT-X-MAP:URI="fileSequence0.mp4"
-#EXTINF:10.000,	
-fileSequence-0.s
-#EXTINF:10.000,	
-fileSequence-10.s
-#EXTINF:10.000,	
-fileSequence-20.s
-#EXTINF:10.000,	
-fileSequence-30.s
-#EXTINF:10.000,	
-fileSequence-40.s
-#EXTINF:10.000,	
-fileSequence-50.s
-# ends with 60s duration, live start @30 (-n3)
-#EXT-X-DATERANGE:ID="mid-starts-at-40",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:40.000Z",X-TIMELINE-OCCUPIES="RANGE",DURATION=10,X-ASSET-LIST="https://example.com/mid-list.json?_HLS_interstitial_id=mid-starts-at-40"
-`;
-
-      const playlist2 = `#EXTM3U
-#EXT-X-TARGETDURATION:10
-#EXT-X-VERSION:7
-#EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-PROGRAM-DATE-TIME:2024-02-23T15:00:00.000Z
-#EXT-X-DATERANGE:ID="pre-resume-at-t15",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:00.000Z",CUE="PRE,ONCE",DURATION=15,X-RESUME-OFFSET=15,X-ASSET-URI="https://example.com/pre.m3u8?_HLS_interstitial_id=pre-resume-at-t15"
-#EXT-X-MAP:URI="fileSequence0.mp4"
-#EXTINF:10.000,	
-fileSequence-0.s
-#EXTINF:10.000,	
-fileSequence-10.s
-#EXTINF:10.000,	
-fileSequence-20.s
-#EXTINF:10.000,	
-fileSequence-30.s
-#EXTINF:10.000,	
-fileSequence-40.s
-#EXTINF:10.000,
-fileSequence-50.s
-#EXT-X-DATERANGE:ID="mid-starts-at-40",CLASS="com.apple.hls.interstitial",START-DATE="2024-02-23T15:00:40.000Z",X-TIMELINE-OCCUPIES="RANGE",DURATION=10,X-ASSET-LIST="https://example.com/mid-list.json?_HLS_interstitial_id=mid-starts-at-40"
-#EXTINF:10.000,
-fileSequence-60.s
-`;
-
-      it('should include _HLS_start_offset in midroll asset-list request, following preroll with explicit resumption offset', function () {
-        attachMediaToHls();
-        const details = setLoadedLevelDetails(playlist);
-        const interstitials = interstitialsController.interstitialsManager;
-        if (!interstitials) {
-          expect(interstitials, 'interstitialsManager').to.be.an('object');
-          return;
-        }
-        expect(interstitials.events).is.an('array').which.has.lengthOf(2);
-        expectScheduleToInclude(
-          interstitials.schedule,
-          [
-            {
-              event: {
-                identifier: 'pre-resume-at-t15',
-              },
-              start: 0,
-              end: 45,
-              playout: { start: 0, end: 15 },
-              integrated: { start: 0, end: 0 },
-            },
-            {
-              event: {
-                identifier: 'mid-starts-at-40',
-              },
-              start: 40,
-              end: 50,
-              playout: { start: 15, end: 25 },
-              integrated: { start: 0, end: 10 },
-            },
-            {
-              previousEvent: {
-                identifier: 'mid-starts-at-40',
-              },
-              nextEvent: null,
-              start: 50,
-              end: Infinity,
-              playout: { start: 25, end: Infinity },
-              integrated: { start: 10, end: Infinity },
-            },
-          ],
-          'before-preroll',
-        );
-
-        expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-        expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-        expect(
-          interstitials.interstitialPlayer,
-          `interstitialPlayer`,
-        ).to.include({
-          playingIndex: 0,
-          currentTime: 0,
-          duration: 15,
-        });
-        expect(
-          interstitials.interstitialPlayer?.scheduleItem?.event,
-          `interstitialPlayer.scheduleItem`,
-        ).to.include({ identifier: 'pre-resume-at-t15' });
-
-        expect(interstitials.events[1].assetListLoader).to.equal(undefined);
-
-        // Capture asset-list request
-        const loadSpy = sandbox.spy(hls.config.loader.prototype, 'load');
-        const primaryId = hls.sessionId;
-
-        // Advance playlists
-        const timeSinceLoadedStub = sinon.stub(details, 'age');
-        timeSinceLoadedStub.get(() => 15);
-
-        const details2 = setLoadedLevelDetails(playlist2);
-        const timeSinceLoadedStub2 = sinon.stub(details2, 'age');
-        timeSinceLoadedStub2.get(() => 5);
-
-        // skip preroll to advance schedule
-        interstitials.skip();
-
-        expect(loadSpy).calledOnce;
-        const assetListUrl = loadSpy.getCalls()[0].args[0].url;
-        expect(
-          assetListUrl,
-          '_HLS_primary_id and _HLS_start_offset match',
-        ).to.equal(
-          `https://example.com/mid-list.json?_HLS_interstitial_id=mid-starts-at-40&_HLS_primary_id=${primaryId}&_HLS_start_offset=5`,
-        );
-
-        // Removing the CUE="ONCE" interstitial changes the `schedule` items, but does not remove it from `events`
-        expect(interstitials.events).is.an('array').which.has.lengthOf(2);
-        expectScheduleToInclude(
-          interstitials.schedule,
-          [
-            {
-              previousEvent: null,
-              nextEvent: {
-                identifier: 'mid-starts-at-40',
-              },
-              start: 0,
-              end: 40,
-              playout: { start: 0, end: 40 },
-              integrated: { start: 0, end: 40 },
-            },
-            {
-              event: {
-                identifier: 'mid-starts-at-40',
-              },
-              start: 40,
-              end: 50,
-              playout: { start: 40, end: 50 },
-              integrated: { start: 40, end: 50 },
-            },
-            {
-              previousEvent: {
-                identifier: 'mid-starts-at-40',
-              },
-              nextEvent: null,
-              start: 50,
-              end: Infinity,
-              playout: { start: 50, end: Infinity },
-              integrated: { start: 50, end: Infinity },
-            },
-          ],
-          'after-preroll',
-        );
-        expect(interstitials.bufferingIndex).to.equal(1, 'bufferingIndex b');
-        expect(interstitials.playingIndex).to.equal(1, 'playingIndex b');
-        expect(interstitials.primary.currentTime).to.equal(40, 'timelinePos b');
-      });
-    });
-  });
-
-  describe('#7906 Live start following preroll (PRE,ONCE) w/o resume-offset', function () {
-    const playlist1 = `#EXTM3U
-#EXT-X-VERSION:8
-#EXT-X-TARGETDURATION:12
-#EXT-X-MEDIA-SEQUENCE:278327900
-#EXT-X-DISCONTINUITY-SEQUENCE:3
-#EXT-X-DATERANGE:ID="preroll",CLASS="com.apple.hls.interstitial",START-DATE="1970-01-01T00:00:00.000Z",CUE="PRE,ONCE",X-ASSET-LIST="preroll.json",X-PLAYOUT-LIMIT=30.0,X-SNAP="OUT,IN",X-CONTENT-MAY-VARY="YES",X-TIMELINE-STYLE="HIGHLIGHT",X-TIMELINE-OCCUPIES="RANGE"
-#EXT-X-PROGRAM-DATE-TIME:2026-06-12T21:09:18.000Z
-#EXT-X-MAP:URI="276476833_init.mp4"
-#EXTINF:6.5,
-278327900.mp4
-#EXTINF:6.5,
-278327901.mp4
-#EXTINF:6.5,
-278327902.mp4
-#EXTINF:0.5,
-278327903.mp4
-#EXT-X-DATERANGE:ID="1781298578033-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:09:38.500Z",PLANNED-DURATION=15.0,X-ASSET-LIST="1781298578033-101-270F",X-SNAP="OUT,IN"
-#EXTINF:12.0,
-278327904.mp4
-#EXTINF:2.75,
-278327905.mp4
-#EXT-X-DATERANGE:ID="1781298578033-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:09:38.500Z",END-DATE="2026-06-12T21:09:53.500Z",DURATION=15.0,X-PLAYOUT-LIMIT=16.0
-#EXTINF:10.25,
-278327906.mp4
-#EXTINF:6.5,
-278327907.mp4
-#EXTINF:6.5,
-278327908.mp4
-#EXTINF:6.5,
-278327909.mp4
-#EXTINF:6.5,
-278327910.mp4
-#EXTINF:6.5,
-278327911.mp4
-#EXTINF:2.75,
-278327912.mp4
-#EXT-X-DATERANGE:ID="1781298637933-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:10:39.000Z",PLANNED-DURATION=15.0,X-ASSET-LIST="1781298637933-101-270F",X-SNAP="OUT,IN"
-#EXTINF:10.25,
-278327913.mp4
-#EXTINF:4.75,
-278327914.mp4
-#EXT-X-DATERANGE:ID="1781298637933-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:10:39.000Z",END-DATE="2026-06-12T21:10:54.000Z",DURATION=15.0,X-PLAYOUT-LIMIT=16.0
-#EXTINF:7.75,
-278327915.mp4
-#EXTINF:6.5,
-278327916.mp4
-#EXTINF:6.5,
-278327917.mp4
-#EXTINF:6.5,
-278327918.mp4`;
-    const playlist2 = `#EXTM3U
-#EXT-X-VERSION:8
-#EXT-X-TARGETDURATION:12
-#EXT-X-MEDIA-SEQUENCE:278327902
-#EXT-X-DISCONTINUITY-SEQUENCE:3
-#EXT-X-DATERANGE:ID="preroll",CLASS="com.apple.hls.interstitial",START-DATE="1970-01-01T00:00:00.000Z",CUE="PRE,ONCE",X-ASSET-LIST="preroll.json",X-PLAYOUT-LIMIT=30.0,X-SNAP="OUT,IN",X-CONTENT-MAY-VARY="YES",X-TIMELINE-STYLE="HIGHLIGHT",X-TIMELINE-OCCUPIES="RANGE"
-#EXT-X-PROGRAM-DATE-TIME:2026-06-12T21:09:31.000Z
-#EXT-X-MAP:URI="276476833_init.mp4"
-#EXTINF:6.5,
-278327902.mp4
-#EXTINF:0.5,
-278327903.mp4
-#EXT-X-DATERANGE:ID="1781298578033-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:09:38.500Z",PLANNED-DURATION=15.0,X-ASSET-LIST="1781298578033-101-270F",X-SNAP="OUT,IN"
-#EXTINF:12.0,
-278327904.mp4
-#EXTINF:2.75,
-278327905.mp4
-#EXT-X-DATERANGE:ID="1781298578033-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:09:38.500Z",END-DATE="2026-06-12T21:09:53.500Z",DURATION=15.0,X-PLAYOUT-LIMIT=16.0
-#EXTINF:10.25,
-278327906.mp4
-#EXTINF:6.5,
-278327907.mp4
-#EXTINF:6.5,
-278327908.mp4
-#EXTINF:6.5,
-278327909.mp4
-#EXTINF:6.5,
-278327910.mp4
-#EXTINF:6.5,
-278327911.mp4
-#EXTINF:2.75,
-278327912.mp4
-#EXT-X-DATERANGE:ID="1781298637933-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:10:39.000Z",PLANNED-DURATION=15.0,X-ASSET-LIST="1781298637933-101-270F",X-SNAP="OUT,IN"
-#EXTINF:10.25,
-278327913.mp4
-#EXTINF:4.75,
-278327914.mp4
-#EXT-X-DATERANGE:ID="1781298637933-101-270F",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:10:39.000Z",END-DATE="2026-06-12T21:10:54.000Z",DURATION=15.0,X-PLAYOUT-LIMIT=16.0
-#EXTINF:7.75,
-278327915.mp4
-#EXTINF:6.5,
-278327916.mp4
-#EXTINF:6.5,
-278327917.mp4
-#EXTINF:6.5,
-278327918.mp4
-#EXTINF:6.5,
-278327919.mp4
-#EXTINF:6.5,
-278327920.mp4`;
-    const prerollAssetListResponse = `{"ASSETS":[{ "DURATION": 15, "URI": "preroll-1.m3u8" },{ "DURATION": 15, "URI": "preroll-2.m3u8" }]}`;
-
-    it('starts preroll on first asset list index', function () {
-      attachMediaToHls();
-      setLoadedLevelDetails(playlist1);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
-        return;
-      }
-      expect(interstitials.events).is.an('array').which.has.lengthOf(3);
-      expectScheduleToInclude(
-        interstitials.schedule,
-        [
-          {
-            event: {
-              identifier: 'preroll',
-            },
-            start: 0,
-            end: 86.5,
-            playout: { start: 0, end: 0 },
-            integrated: { start: 0, end: 0 },
-          },
-          {
-            event: {
-              identifier: '1781298578033-101-270F',
-            },
-            start: 20,
-            end: 35,
-          },
-          {
-            start: 34.75,
-            end: 80.25,
-          },
-          {
-            event: {
-              identifier: '1781298637933-101-270F',
-            },
-            start: 80.25,
-            end: 95.25,
-          },
-          {
-            start: 95.25,
-            end: Infinity,
-          },
-        ],
-        'before-preroll',
-      );
-
-      expect(interstitials.bufferingIndex).to.equal(0, 'bufferingIndex');
-      expect(interstitials.playingIndex).to.equal(0, 'playingIndex');
-      // Load asset-list
-      const interstitial = interstitials.events[0];
-      interstitial.assetListResponse = JSON.parse(prerollAssetListResponse);
-      hls.trigger(Events.ASSET_LIST_LOADED, {
-        event: interstitial,
-        assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
-      });
-      // plays first index
-      expect(interstitials.interstitialPlayer?.playingIndex).to.equal(
-        0,
-        'interstitialPlayer.playingIndex',
-      );
-      expect(interstitials.interstitialPlayer?.currentTime).to.equal(
-        0,
-        'interstitialPlayer.currentTime',
-      );
-      expect(interstitials.interstitialPlayer?.duration).to.equal(
-        30,
-        'interstitialPlayer.duration',
-      );
-      expect(
-        interstitials.interstitialPlayer?.scheduleItem?.event,
-        `interstitialPlayer.scheduleItem`,
-      ).to.include({ identifier: 'preroll' });
-    });
-
-    it('resumes at segment boundary nearest to live-edge with X-SNAP', function () {
-      attachMediaToHls();
-      const details = setLoadedLevelDetails(playlist1);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
-        return;
-      }
-
-      // Load asset-list
-      const interstitial = interstitials.events[0];
-      interstitial.assetListResponse = JSON.parse(prerollAssetListResponse);
-      hls.trigger(Events.ASSET_LIST_LOADED, {
-        event: interstitial,
-        assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
-      });
-
-      if (!interstitials.interstitialPlayer) {
-        expect(interstitials.interstitialPlayer, `interstitialPlayer`).to.be.an(
-          'object',
-        );
-        return;
-      }
-      // plays preroll
-      expect(
-        interstitials.interstitialPlayer?.scheduleItem?.event,
-        `interstitialPlayer.scheduleItem`,
-      ).to.include({ identifier: 'preroll' });
-
-      const loadSpy = sandbox.spy(hls.config.loader.prototype, 'load');
-
-      // Advance playlists
-      const timeSinceLoadedStub = sinon.stub(details, 'age');
-      timeSinceLoadedStub.get(() => 12);
-
-      const details2 = setLoadedLevelDetails(playlist2);
-      const timeSinceLoadedStub2 = sinon.stub(details2, 'age');
-      timeSinceLoadedStub2.get(() => 4);
-
-      hls.trigger.resetHistory();
-      if (!interstitials.interstitialPlayer.assetPlayers) {
-        expect(interstitials.interstitialPlayer.assetPlayers).to.be.an('array');
-        return;
-      }
-
-      interstitials.interstitialPlayer.assetPlayers[1]?.hls?.trigger(
-        Events.BUFFERED_TO_END,
-        {} as any,
-      );
-      expect(loadSpy, 'next interstitial not requested').callCount(0);
-      const eventsAfterAssetListLoaded = getTriggerCalls();
-      expect(eventsAfterAssetListLoaded).to.deep.equal(
-        [Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY],
-        `Buffered to boundary without pre-loading adjacent interstitial (expected to resume in primary)`,
-      );
-
-      // skip preroll to advance schedule
-      interstitials.skip();
-
-      // Removing the CUE="ONCE" interstitial changes the `schedule` items, but does not remove it from `events`
-      expect(interstitials.events).is.an('array').which.has.lengthOf(3);
-      expectScheduleToInclude(
-        interstitials.schedule,
-        [
-          {
-            start: 0,
-            end: 20,
-          },
-          {
-            event: {
-              identifier: '1781298578033-101-270F',
-            },
-            start: 20,
-            end: 35,
-          },
-          {
-            start: 34.75,
-            end: 80.25,
-          },
-          {
-            event: {
-              identifier: '1781298637933-101-270F',
-            },
-            start: 80.25,
-            end: 95.25,
-          },
-          {
-            start: 95.25,
-            end: Infinity,
-          },
-        ],
-        'after-preroll',
-      );
-      // resumes at live-edge (snapped to segment boundary)
-      expect(hls.liveSyncPosition, 'liveSyncPosition').to.equal(103.5);
-      expect(interstitials.bufferingIndex).to.equal(4, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(4, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(103, 'timelinePos b');
-      const frag = findFragmentByPTS(
-        null,
-        details.fragments,
-        interstitials.primary.currentTime,
-      );
-      expect(frag).to.not.be.undefined;
-      expect(frag!.start, 'snapped to fragment boundary').to.eq(
-        interstitials.primary.currentTime,
-      );
-    });
-
-    it('requests upcoming midrolls with expected offset', function () {
-      attachMediaToHls();
-      const details = setLoadedLevelDetails(playlist1);
-      const interstitials = interstitialsController.interstitialsManager;
-      if (!interstitials) {
-        expect(interstitials, 'interstitialsManager').to.be.an('object');
-        return;
-      }
-
-      // Load asset-list
-      const interstitial = interstitials.events[0];
-      interstitial.assetListResponse = JSON.parse(prerollAssetListResponse);
-      hls.trigger(Events.ASSET_LIST_LOADED, {
-        event: interstitial,
-        assetListResponse: interstitial.assetListResponse,
-        networkDetails: new Response('ok'),
-      });
-
-      if (!interstitials.interstitialPlayer) {
-        expect(interstitials.interstitialPlayer, `interstitialPlayer`).to.be.an(
-          'object',
-        );
-        return;
-      }
-
-      const loadSpy = sandbox.spy(hls.config.loader.prototype, 'load');
-
-      // Advance playlists
-      const timeSinceLoadedStub = sinon.stub(details, 'age');
-      timeSinceLoadedStub.get(() => 12);
-
-      const details2 = setLoadedLevelDetails(
-        playlist2 +
-          `
-#EXT-X-DATERANGE:ID="new-midroll",CLASS="com.apple.hls.interstitial",START-DATE="2026-06-12T21:11:09.000Z",PLANNED-DURATION=15.0,X-ASSET-LIST="new-midroll"`,
-      );
-
-      const timeSinceLoadedStub2 = sinon.stub(details2, 'age');
-      timeSinceLoadedStub2.get(() => 17);
-
-      hls.trigger.resetHistory();
-      if (!interstitials.interstitialPlayer.assetPlayers) {
-        expect(interstitials.interstitialPlayer.assetPlayers).to.be.an('array');
-        return;
-      }
-
-      interstitials.interstitialPlayer.assetPlayers[1]?.hls?.trigger(
-        Events.BUFFERED_TO_END,
-        {} as any,
-      );
-      expect(loadSpy).calledOnce;
-      const assetListUrl = loadSpy.getCalls()[0].args[0].url;
-      expect(
-        assetListUrl,
-        '_HLS_primary_id and _HLS_start_offset match',
-      ).to.equal(
-        `http://example.com/new-midroll?_HLS_primary_id=${hls.sessionId}&_HLS_start_offset=5.5`,
-      );
-
-      const eventsAfterAssetListLoaded = getTriggerCalls();
-      expect(eventsAfterAssetListLoaded).to.deep.equal(
-        [Events.INTERSTITIALS_BUFFERED_TO_BOUNDARY, Events.ASSET_LIST_LOADING],
-        `Buffered to boundary and preloaded interstitial expected at live edge`,
-      );
-
-      // skip preroll to advance schedule
-      interstitials.skip();
-
-      // Removing the CUE="ONCE" interstitial changes the `schedule` items, but does not remove it from `events`
-      expect(interstitials.events).is.an('array').which.has.lengthOf(4);
-      expectScheduleToInclude(
-        interstitials.schedule,
-        [
-          {
-            start: 0,
-            end: 20,
-          },
-          {
-            event: {
-              identifier: '1781298578033-101-270F',
-            },
-            start: 20,
-            end: 35,
-          },
-          {
-            start: 34.75,
-            end: 80.25,
-          },
-          {
-            event: {
-              identifier: '1781298637933-101-270F',
-            },
-            start: 80.25,
-            end: 95.25,
-          },
-          {
-            start: 95.25,
-            end: 111,
-          },
-          {
-            event: {
-              identifier: 'new-midroll',
-            },
-            start: 111,
-            end: 126,
-          },
-          {
-            start: 126,
-            end: Infinity,
-          },
-        ],
-        'after-preroll',
-      );
-      // resumes at live-edge (snapped to segment boundary)
-      expect(hls.liveSyncPosition, 'liveSyncPosition').to.equal(116.5);
-      expect(interstitials.bufferingIndex).to.equal(5, 'bufferingIndex b');
-      expect(interstitials.playingIndex).to.equal(5, 'playingIndex b');
-      expect(interstitials.primary.currentTime).to.equal(
-        116.5,
-        'timelinePos b',
       );
     });
   });

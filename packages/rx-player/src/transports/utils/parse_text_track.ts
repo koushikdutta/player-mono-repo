@@ -87,16 +87,9 @@ export function getISOBMFFEmbeddedTextTrackData(
     language,
     codecs,
   }: {
-    /** The segment containing that subtitles data. */
     segment: ISegment;
-    /** The wanted subtitles "codecs" as announced by the packager/encoder. */
-    codecs: string | undefined;
-    /**
-     * The wanted language to display.
-     * Some subtitles format embed several different subtitles group for
-     * different languages. This allows to select the right one.
-     */
-    language: string | undefined;
+    codecs?: string | undefined;
+    language?: string | undefined;
   },
   chunkBytes: Uint8Array<ArrayBuffer>,
   initTimescale: number | undefined,
@@ -182,7 +175,7 @@ export function getPlainTextTrackData(
     }
   }
 
-  const type = getPlainTextTrackFormat(context.chosenCodec, context.mimeType);
+  const type = getPlainTextTrackFormat(context.codecs, context.mimeType);
   return {
     data: textTrackData,
     type,

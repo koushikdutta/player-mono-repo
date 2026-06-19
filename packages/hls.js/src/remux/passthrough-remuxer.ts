@@ -1,4 +1,3 @@
-import MP4 from './mp4-generator';
 import {
   flushTextTrackMetadataCueSamples,
   flushTextTrackUserdataCueSamples,
@@ -6,11 +5,10 @@ import {
 import { ElementaryStreamTypes } from '../loader/fragment';
 import { getCodecCompatibleName } from '../utils/codecs';
 import { type ILogger, Logger } from '../utils/logger';
-import { patchEncyptionData, writeUint32 } from '../utils/mp4-tools';
+import { patchEncyptionData } from '../utils/mp4-tools';
 import { getSampleData, parseInitSegment } from '../utils/mp4-tools';
-import type { HlsEventEmitter } from '../events';
-import type { TrackFragmentSample } from './mp4-generator';
 import type { HlsConfig } from '../config';
+import type { HlsEventEmitter } from '../events';
 import type { DecryptData } from '../loader/level-key';
 import type {
   DemuxedAudioTrack,
@@ -18,7 +16,6 @@ import type {
   DemuxedUserdataTrack,
   PassthroughTrack,
 } from '../types/demuxer';
-import type { PlaylistLevelType } from '../types/loader';
 import type {
   InitSegmentData,
   RemuxedTrack,
@@ -26,13 +23,11 @@ import type {
   RemuxerResult,
 } from '../types/remuxer';
 import type { TrackSet } from '../types/track';
-import type { ChunkMetadata } from '../types/transmuxer';
 import type { TypeSupported } from '../utils/codecs';
 import type { InitData, InitDataTrack, TrackTimes } from '../utils/mp4-tools';
 import type { TimestampOffset } from '../utils/timescale-conversion';
 
 class PassThroughRemuxer extends Logger implements Remuxer {
-  private readonly observer: HlsEventEmitter;
   private emitInitSegment: boolean = false;
   private audioCodec?: string;
   private videoCodec?: string;
@@ -49,16 +44,9 @@ class PassThroughRemuxer extends Logger implements Remuxer {
     logger: ILogger,
   ) {
     super('passthrough-remuxer', logger);
-    this.observer = observer;
   }
 
-  public destroy() {
-    if (this.observer) {
-      this.observer.removeAllListeners();
-    }
-    // @ts-ignore
-    this.observer = null;
-  }
+  public destroy() {}
 
   public resetTimeStamp(defaultInitPTS: TimestampOffset | null) {
     this.lastEndTime = null;
@@ -171,15 +159,12 @@ class PassThroughRemuxer extends Logger implements Remuxer {
     textTrack: DemuxedUserdataTrack,
     timeOffset: number,
     accurateTimeOffset: boolean,
-    flush: boolean,
-    playlistType: PlaylistLevelType,
-    chunkMeta: ChunkMetadata,
   ): RemuxerResult {
     let { initPTS, lastEndTime } = this;
     const result: RemuxerResult = {
       audio: undefined,
       video: undefined,
-      text: undefined,
+      text: textTrack,
       id3: id3Track,
       initSegment: undefined,
     };
@@ -215,29 +200,16 @@ class PassThroughRemuxer extends Logger implements Remuxer {
     }
     if (this.emitInitSegment) {
       initSegment.tracks = this.initTracks;
-      result.initSegment = initSegment;
       this.emitInitSegment = false;
     }
 
-    const trackSampleData = getSampleData(data, initData, chunkMeta, this);
+    const trackSampleData = getSampleData(data, initData, this);
     const audioSampleTimestamps = initData.audio
       ? trackSampleData[initData.audio.id]
       : null;
     const videoSampleTimestamps = initData.video
       ? trackSampleData[initData.video.id]
       : null;
-
-    const hasAudio = !!initData.audio;
-    const hasVideo = !!initData.video;
-
-    let type: any = '';
-    if (hasAudio) {
-      type += 'audio';
-    }
-
-    if (hasVideo) {
-      type += 'video';
-    }
 
     const videoStartTime = toStartEndOrDefault(videoSampleTimestamps, Infinity);
     const audioStartTime = toStartEndOrDefault(audioSampleTimestamps, Infinity);
@@ -247,142 +219,48 @@ class PassThroughRemuxer extends Logger implements Remuxer {
     let decodeTime = timeOffset;
     let duration = 0;
 
-    if (
-      videoSampleTimestamps &&
-      audioSampleTimestamps &&
-      initData.audio &&
-      (audioStartTime > videoEndTime || videoStartTime > audioEndTime)
-    ) {
-      this.warn(
-        `audio and video track sample timestamps do not overlap. v: ${videoStartTime}-${videoEndTime} a: ${audioStartTime}-${audioEndTime}}`,
-        videoSampleTimestamps,
-        audioSampleTimestamps,
-      );
-    }
-
     const syncOnAudio =
-      !!audioSampleTimestamps &&
+      audioSampleTimestamps &&
       (!videoSampleTimestamps ||
         (!initPTS && audioStartTime < videoStartTime) ||
-        (!!initPTS && initPTS.trackId === initData.audio!.id));
+        (initPTS && initPTS.trackId === initData.audio!.id));
     const baseOffsetSamples = syncOnAudio
       ? audioSampleTimestamps
       : videoSampleTimestamps;
 
-    if (!baseOffsetSamples) {
-      this.log(
-        `No media samples found in ${playlistType} ${chunkMeta.level} ${
-          chunkMeta.part === -1 ? '' : `part: ${chunkMeta.part} of`
-        } sn: ${chunkMeta.sn} at playlist time: ${timeOffset}`,
-      );
-      return result;
-    }
+    if (baseOffsetSamples) {
+      const timescale = baseOffsetSamples.timescale;
+      const baseTime = baseOffsetSamples.start - timeOffset * timescale;
+      const trackId = syncOnAudio ? initData.audio!.id : initData.video!.id;
 
-    let data1 = data;
-    let data2: Uint8Array<ArrayBuffer> | undefined;
-    if (
-      __USE_IFRAMES__ &&
-      videoSampleTimestamps &&
-      (videoSampleTimestamps.sampleCount > 1 ||
-        (videoSampleTimestamps.sampleCount === 1 &&
-          !syncOnAudio &&
-          chunkMeta.duration / (videoEndTime - videoStartTime) > 1.5)) &&
-      initData.video &&
-      chunkMeta.iframe
-    ) {
-      duration = chunkMeta.duration;
-      const { trun, start, duration: sampleDuration } = videoSampleTimestamps;
-      if (trun.length === 1 && trun[0].samples.length) {
-        const sampleOffset = trun[0].sampleOffset;
-        let totalSize = 0;
-        const samples = trun[0].samples.map((sample): TrackFragmentSample => {
-          const { cts, size, flags } = sample;
-          const { dependsOn, isNonSync } = Object.assign(
-            { dependsOn: 2, isNonSync: 0 },
-            flags,
-          );
-          totalSize += size;
-          return {
-            cts: cts || 0,
-            duration: sampleDuration,
-            size,
-            flags: {
-              isLeading: 0,
-              isDependedOn: 0,
-              hasRedundancy: 0,
-              degradPrio: 0,
-              dependsOn,
-              isNonSync,
-              paddingValue: 0,
-            },
-          };
-        });
-        if (samples.length) {
-          const lastSample = samples[samples.length - 1];
-          let lastSampleDuration = duration * initData.video.timescale;
-          for (let i = samples.length - 1; i--; ) {
-            lastSampleDuration -= samples[i].duration;
-          }
-          lastSample.duration = lastSampleDuration;
-
-          // Remux Iframe segments reporting more than one sample (mp4 byte-range contains moof for playback segment)
-          data1 = MP4.moof(chunkMeta.sn, start, {
-            type: 'video',
-            id: videoTrack.id,
-            samples, //: [samples[0]],
-          });
-          data2 = data.subarray(sampleOffset - 8, sampleOffset + totalSize);
-          writeUint32(data2, 0, totalSize + 8);
-        } else {
-          this.warn(
-            `Could not remux IFrame track fragment (sampleOffset ${sampleOffset}: totalSize: ${totalSize} bytes: ${data})`,
-          );
-        }
-      } else {
-        this.warn(
-          `Could not remux IFrame track fragment (trun count ${trun.length})`,
-        );
-      }
-    } else {
+      decodeTime = baseOffsetSamples.start / timescale;
       duration = syncOnAudio
         ? audioEndTime - audioStartTime
         : videoEndTime - videoStartTime;
-    }
 
-    const timescale = baseOffsetSamples.timescale;
-    const baseTime = baseOffsetSamples.start - timeOffset * timescale;
-    const trackId = syncOnAudio ? initData.audio!.id : initData.video!.id;
-
-    decodeTime = baseOffsetSamples.start / timescale;
-
-    if (
-      (accurateTimeOffset || !initPTS) &&
-      (isInvalidInitPts(initPTS, decodeTime, timeOffset, duration) ||
-        timescale !== initPTS.timescale)
-    ) {
-      let detectedDrift = false;
-      const trackType = syncOnAudio ? 'audio' : 'video';
-      if (initPTS) {
-        const driftEstimate =
-          timeOffset !== 0 ? decodeTime / timeOffset : 1 + decodeTime / 1;
-        detectedDrift = decodeTime >= 0 && Math.abs(1 - driftEstimate) < 0.001;
+      if (
+        (accurateTimeOffset || !initPTS) &&
+        (isInvalidInitPts(initPTS, decodeTime, timeOffset, duration) ||
+          timescale !== initPTS.timescale)
+      ) {
+        if (initPTS) {
+          this.warn(
+            `Timestamps at playlist time: ${accurateTimeOffset ? '' : '~'}${timeOffset} ${baseTime / timescale} != initPTS: ${initPTS.baseTime / initPTS.timescale} (${initPTS.baseTime}/${initPTS.timescale}) trackId: ${initPTS.trackId}`,
+          );
+        }
         this.log(
-          `${trackType} timestamps in track ${trackId} at playlist time: ${accurateTimeOffset ? '' : '~'}${timeOffset} maps to ${decodeTime} with initPTS: ${initPTS.baseTime / initPTS.timescale} (${
-            baseTime / timescale - initPTS.baseTime / initPTS.timescale
-          }s diff) (${type}) drift estimate: ${driftEstimate} ${detectedDrift ? '(ignoring drift)' : 'remapping timestamps (initPTS)'}`,
-        );
-      }
-      if (!detectedDrift) {
-        this.log(
-          `Found initPTS in ${trackType} track ${trackId} at playlist time: ${timeOffset} offset: ${decodeTime - timeOffset} (${baseTime}/${timescale})`,
+          `Found initPTS at playlist time: ${timeOffset} offset: ${decodeTime - timeOffset} (${baseTime}/${timescale}) trackId: ${trackId}`,
         );
         initPTS = null;
         initSegment.initPTS = baseTime;
         initSegment.timescale = timescale;
         initSegment.trackId = trackId;
       }
+    } else {
+      this.warn(
+        `No audio or video samples found for initPTS at playlist time: ${timeOffset}`,
+      );
     }
-
     if (!initPTS) {
       if (
         !initSegment.timescale ||
@@ -405,33 +283,26 @@ class PassThroughRemuxer extends Logger implements Remuxer {
       initSegment.trackId = initPTS.trackId;
     }
 
-    const startDTS = decodeTime - initPTS.baseTime / initPTS.timescale;
-    const endDTS = startDTS + duration;
-    const startPTS =
-      hasVideo && baseOffsetSamples?.ptsMin !== undefined
-        ? baseOffsetSamples.ptsMin / baseOffsetSamples.timescale -
-          initPTS.baseTime / initPTS.timescale
-        : startDTS;
-    const endPTS =
-      hasVideo && baseOffsetSamples?.ptsMax
-        ? baseOffsetSamples.ptsMax / baseOffsetSamples.timescale -
-          initPTS.baseTime / initPTS.timescale
-        : endDTS;
-
-    // For troubleshooting duplicates of https://github.com/video-dev/hls.js/issues/6777
-    // if (videoSampleTimestamps) {
-    //   console.log(
-    //     `#6777 segment ${chunkMeta.sn}: dts: ${videoSampleTimestamps.start}-${videoSampleTimestamps.start + videoSampleTimestamps.duration} pts: ${videoSampleTimestamps.ptsMin}-${
-    //       videoSampleTimestamps.ptsMax
-    //     }`,
-    //   );
-    // }
+    const startTime = decodeTime - initPTS.baseTime / initPTS.timescale;
+    const endTime = startTime + duration;
 
     if (duration > 0) {
-      this.lastEndTime = endDTS;
+      this.lastEndTime = endTime;
     } else {
       this.warn('Duration parsed from mp4 should be greater than zero');
       this.resetNextTimestamp();
+    }
+
+    const hasAudio = !!initData.audio;
+    const hasVideo = !!initData.video;
+
+    let type: any = '';
+    if (hasAudio) {
+      type += 'audio';
+    }
+
+    if (hasVideo) {
+      type += 'video';
     }
 
     const encrypted =
@@ -439,12 +310,11 @@ class PassThroughRemuxer extends Logger implements Remuxer {
       (initData.video ? initData.video.encrypted : false);
 
     const track: RemuxedTrack = {
-      data1,
-      data2,
-      startPTS,
-      startDTS,
-      endPTS,
-      endDTS,
+      data1: data,
+      startPTS: startTime,
+      startDTS: startTime,
+      endPTS: endTime,
+      endDTS: endTime,
       type,
       hasAudio,
       hasVideo,
@@ -455,14 +325,13 @@ class PassThroughRemuxer extends Logger implements Remuxer {
 
     result.audio = hasAudio && !hasVideo ? track : undefined;
     result.video = hasVideo ? track : undefined;
-    const isVideoContiguous = this.isVideoContiguous;
     const videoSampleCount = videoSampleTimestamps?.sampleCount;
     if (videoSampleCount) {
       const firstKeyFrame = videoSampleTimestamps.keyFrameIndex;
       const independent = firstKeyFrame !== -1;
       track.nb = videoSampleCount;
       track.dropped =
-        firstKeyFrame === 0 || isVideoContiguous
+        firstKeyFrame === 0 || this.isVideoContiguous
           ? 0
           : independent
             ? firstKeyFrame
@@ -474,7 +343,7 @@ class PassThroughRemuxer extends Logger implements Remuxer {
           (videoSampleTimestamps.keyFrameStart - initPTS.baseTime) /
           initPTS.timescale;
       }
-      if (!isVideoContiguous) {
+      if (!this.isVideoContiguous) {
         result.independent = independent;
       }
       this.isVideoContiguous ||= independent;
@@ -525,10 +394,10 @@ function isInvalidInitPts(
   if (initPTS === null) {
     return true;
   }
-  // InitPTS is invalid when distance from program would be more than or equal to segment duration or a minimum of one second
+  // InitPTS is invalid when distance from program would be more than segment duration or a minimum of one second
   const minDuration = Math.max(duration, 1);
   const startTime = startDTS - initPTS.baseTime / initPTS.timescale;
-  return Math.abs(startTime - timeOffset) >= minDuration;
+  return Math.abs(startTime - timeOffset) > minDuration;
 }
 
 function getParsedTrackCodec(
@@ -556,8 +425,6 @@ function getParsedTrackCodec(
 
     logger.warn(`Unhandled audio codec "${parsedCodec}" in mp4 MAP`);
     return parsedCodec || 'mp4a';
-  } else if (parsedCodec === 'mjpg') {
-    return parsedCodec;
   }
   // Provide defaults based on codec type
   // This allows for some playback of some fmp4 playlists without CODECS defined in manifest

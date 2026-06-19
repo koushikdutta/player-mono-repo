@@ -1,19 +1,19 @@
-import type {
-  IAbortBufferCoreMessage,
-  IAddSourceBufferCoreMessage,
-  IAppendBufferCoreMessage,
-  ICreateMediaSourceCoreMessage,
-  IDisposeMediaSourceCoreMessage,
-  IEndOfStreamCoreMessage,
-  IInterruptMediaSourceDurationCoreMessage,
-  IRemoveBufferCoreMessage,
-  IStopEndOfStreamCoreMessage,
-  IUpdateMediaSourceDurationCoreMessage,
-} from "../core/types";
-import { CoreMessageType } from "../core/types";
 import { SourceBufferError } from "../errors";
 import type { ISerializedSourceBufferError } from "../errors/source_buffer_error";
 import log from "../log";
+import type {
+  IAbortBufferWorkerMessage,
+  IAddSourceBufferWorkerMessage,
+  IAppendBufferWorkerMessage,
+  ICreateMediaSourceWorkerMessage,
+  IDisposeMediaSourceWorkerMessage,
+  IEndOfStreamWorkerMessage,
+  IInterruptMediaSourceDurationWorkerMessage,
+  IRemoveBufferWorkerMessage,
+  IStopEndOfStreamWorkerMessage,
+  IUpdateMediaSourceDurationWorkerMessage,
+} from "../multithread_types";
+import { WorkerMessageType } from "../multithread_types";
 import EventEmitter from "../utils/event_emitter";
 import idGenerator from "../utils/id_generator";
 import type { IRange } from "../utils/ranges";
@@ -67,13 +67,13 @@ export default class WorkerMediaSourceInterface
     super();
     this.id = id;
     this.sourceBuffers = [];
-    this._canceller = new TaskCanceller("WorkerMediaSourceInterface");
+    this._canceller = new TaskCanceller();
     this.readyState = "closed";
     this._messageSender = messageSender;
 
     const mediaSourceId = generateMediaSourceId();
     this._messageSender({
-      type: CoreMessageType.CreateMediaSource,
+      type: WorkerMessageType.CreateMediaSource,
       contentId,
       mediaSourceId,
     });
@@ -101,7 +101,7 @@ export default class WorkerMediaSourceInterface
     codec: string,
   ): ISourceBufferInterface {
     this._messageSender({
-      type: CoreMessageType.AddSourceBuffer,
+      type: WorkerMessageType.AddSourceBuffer,
       mediaSourceId: this.id,
       value: {
         sourceBufferType: sbType,
@@ -120,7 +120,7 @@ export default class WorkerMediaSourceInterface
 
   public setDuration(newDuration: number, isRealEndKnown: boolean) {
     this._messageSender({
-      type: CoreMessageType.UpdateMediaSourceDuration,
+      type: WorkerMessageType.UpdateMediaSourceDuration,
       mediaSourceId: this.id,
       value: {
         duration: newDuration,
@@ -131,7 +131,7 @@ export default class WorkerMediaSourceInterface
 
   public interruptDurationSetting() {
     this._messageSender({
-      type: CoreMessageType.InterruptMediaSourceDurationUpdate,
+      type: WorkerMessageType.InterruptMediaSourceDurationUpdate,
       mediaSourceId: this.id,
       value: null,
     });
@@ -139,7 +139,7 @@ export default class WorkerMediaSourceInterface
 
   public maintainEndOfStream() {
     this._messageSender({
-      type: CoreMessageType.EndOfStream,
+      type: WorkerMessageType.EndOfStream,
       mediaSourceId: this.id,
       value: null,
     });
@@ -147,22 +147,17 @@ export default class WorkerMediaSourceInterface
 
   public stopEndOfStream() {
     this._messageSender({
-      type: CoreMessageType.InterruptEndOfStream,
+      type: WorkerMessageType.InterruptEndOfStream,
       mediaSourceId: this.id,
       value: null,
     });
   }
 
-  /**
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * dispose. Used for debugging matters, especially for debug log
-   * inspection.
-   */
-  public dispose(reason: string | undefined) {
-    this.sourceBuffers.forEach((s) => s.dispose(reason));
-    this._canceller.cancel("WorkerMediaSourceInterface dispose");
+  public dispose() {
+    this.sourceBuffers.forEach((s) => s.dispose());
+    this._canceller.cancel();
     this._messageSender({
-      type: CoreMessageType.DisposeMediaSource,
+      type: WorkerMessageType.DisposeMediaSource,
       mediaSourceId: this.id,
       value: null,
     });
@@ -171,16 +166,16 @@ export default class WorkerMediaSourceInterface
 
 export type IWorkerMediaSourceInterfaceMessageSender = (
   msg:
-    | IAppendBufferCoreMessage
-    | IRemoveBufferCoreMessage
-    | IAbortBufferCoreMessage
-    | ICreateMediaSourceCoreMessage
-    | IAddSourceBufferCoreMessage
-    | IUpdateMediaSourceDurationCoreMessage
-    | IInterruptMediaSourceDurationCoreMessage
-    | IEndOfStreamCoreMessage
-    | IStopEndOfStreamCoreMessage
-    | IDisposeMediaSourceCoreMessage,
+    | IAppendBufferWorkerMessage
+    | IRemoveBufferWorkerMessage
+    | IAbortBufferWorkerMessage
+    | ICreateMediaSourceWorkerMessage
+    | IAddSourceBufferWorkerMessage
+    | IUpdateMediaSourceDurationWorkerMessage
+    | IInterruptMediaSourceDurationWorkerMessage
+    | IEndOfStreamWorkerMessage
+    | IStopEndOfStreamWorkerMessage
+    | IDisposeMediaSourceWorkerMessage,
   transferables?: Transferable[],
 ) => void;
 
@@ -231,7 +226,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
   ) {
     this.type = sbType;
     this.codec = codec;
-    this._canceller = new TaskCanceller("WorkerSourceBufferInterface " + sbType);
+    this._canceller = new TaskCanceller();
     this._mediaSourceId = mediaSourceId;
     this._queuedOperations = [];
     this._pendingOperations = new Map();
@@ -241,9 +236,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
   public onOperationSuccess(operationId: string, ranges: IRange[]): void {
     const mapElt = this._pendingOperations.get(operationId);
     if (mapElt === undefined) {
-      log.warn("mse", "unknown SourceBuffer operation succeeded", {
-        type: this.type,
-      });
+      log.warn("mse", "unknown SourceBuffer operation succeeded");
     } else {
       this._pendingOperations.delete(operationId);
       mapElt.resolve(ranges);
@@ -257,25 +250,17 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
   ): void {
     const formattedErr =
       error.errorName === "CancellationError"
-        ? new CancellationError("Pending SBI Operation " + this.type, "SBI Failure")
+        ? new CancellationError()
         : new SourceBufferError(error.errorName, error.message, error.isBufferFull);
     const mapElt = this._pendingOperations.get(operationId);
     if (mapElt === undefined) {
-      log.info(
-        "mse",
-        "unknown SourceBuffer operation failed",
-        { type: this.type },
-        formattedErr,
-      );
+      log.info("mse", "unknown SourceBuffer operation failed", formattedErr);
     } else {
       this._pendingOperations.delete(operationId);
       mapElt.reject(formattedErr);
     }
 
-    const cancellationError = new CancellationError(
-      "Queued SBI Operation " + this.type,
-      "SBI failure",
-    );
+    const cancellationError = new CancellationError();
     for (const operation of this._queuedOperations) {
       operation.reject(cancellationError);
     }
@@ -314,7 +299,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
         const operationId = generateSourceBufferOperationId();
         this._messageSender(
           {
-            type: CoreMessageType.SourceBufferAppend,
+            type: WorkerMessageType.SourceBufferAppend,
             mediaSourceId: this._mediaSourceId,
             sourceBufferType: this.type,
             operationId,
@@ -349,7 +334,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
       try {
         const operationId = generateSourceBufferOperationId();
         this._messageSender({
-          type: CoreMessageType.SourceBufferRemove,
+          type: WorkerMessageType.SourceBufferRemove,
           mediaSourceId: this._mediaSourceId,
           sourceBufferType: this.type,
           operationId,
@@ -367,21 +352,16 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
 
   public abort(): void {
     this._messageSender({
-      type: CoreMessageType.AbortSourceBuffer,
+      type: WorkerMessageType.AbortSourceBuffer,
       mediaSourceId: this._mediaSourceId,
       sourceBufferType: this.type,
       value: null,
     });
   }
 
-  /**
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * dispose. Used for debugging matters, especially for debug log
-   * inspection.
-   */
-  public dispose(reason: string | undefined): void {
+  public dispose(): void {
     this.abort();
-    this._canceller.cancel(reason ?? "WorkerSourceBufferInterface dispose");
+    this._canceller.cancel();
   }
 
   public getBuffered(): undefined {
@@ -431,7 +411,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
           const nOpId = generateSourceBufferOperationId();
           this._messageSender(
             {
-              type: CoreMessageType.SourceBufferAppend,
+              type: WorkerMessageType.SourceBufferAppend,
               mediaSourceId: this._mediaSourceId,
               sourceBufferType: this.type,
               operationId: nOpId,
@@ -447,7 +427,7 @@ export class WorkerSourceBufferInterface implements ISourceBufferInterface {
           const [start, end] = nextOp.params;
           const nOpId = generateSourceBufferOperationId();
           this._messageSender({
-            type: CoreMessageType.SourceBufferRemove,
+            type: WorkerMessageType.SourceBufferRemove,
             mediaSourceId: this._mediaSourceId,
             sourceBufferType: this.type,
             operationId: nOpId,
@@ -472,8 +452,8 @@ type ISbiQueuedOperation = IQueuedSbiPush | IQueuedSbiRemove;
  * "operations".
  */
 const enum SbiOperationName {
-  Push = 0,
-  Remove = 1,
+  Push,
+  Remove,
 }
 
 interface IQueuedSbiPush {

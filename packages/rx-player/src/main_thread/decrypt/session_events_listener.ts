@@ -54,18 +54,18 @@ export default function SessionEventsListener(
   const { getLicenseConfig = {} } = keySystemOptions;
 
   /** Allows to manually cancel everything the `SessionEventsListener` is doing. */
-  const manualCanceller = new TaskCanceller("DRM SessionEventListener");
+  const manualCanceller = new TaskCanceller();
   manualCanceller.linkToSignal(cancelSignal);
 
   if (!isNullOrUndefined(session.closed)) {
     session.closed
-      .then(() => manualCanceller.cancel("MediaKeySession closed"))
+      .then(() => manualCanceller.cancel())
       .catch((err) => {
         // Should never happen
         if (cancelSignal.isCancelled()) {
           return;
         }
-        manualCanceller.cancel("MediaKeySession closed err");
+        manualCanceller.cancel();
         callbacks.onError(err);
       });
   }
@@ -73,7 +73,7 @@ export default function SessionEventsListener(
   onKeyError(
     session,
     (evt) => {
-      manualCanceller.cancel("MediaKeySession keyerr");
+      manualCanceller.cancel();
       callbacks.onError(
         new EncryptedMediaError("KEY_ERROR", (evt as Event).type, {
           keyStatuses: undefined,
@@ -100,7 +100,7 @@ export default function SessionEventsListener(
         ) {
           return;
         }
-        manualCanceller.cancel("MediaKeySession keystatuseschange handling failure");
+        manualCanceller.cancel();
         callbacks.onError(error);
       }
     },
@@ -141,7 +141,7 @@ export default function SessionEventsListener(
                 mediaKeySystemAccess,
               );
             } catch (err) {
-              manualCanceller.cancel("MediaKeySession update failure");
+              manualCanceller.cancel();
               callbacks.onError(err);
             }
           }
@@ -150,7 +150,7 @@ export default function SessionEventsListener(
           if (manualCanceller.isUsed()) {
             return;
           }
-          manualCanceller.cancel("MediaKeySession license getting failure");
+          manualCanceller.cancel();
           const formattedError = formatGetLicenseError(err, mediaKeySystemAccess);
 
           if (!isNullOrUndefined(err)) {
@@ -400,7 +400,7 @@ export class GetLicenseTimeoutError extends Error {
   constructor(message: string) {
     super(message);
     // @see https://stackoverflow.com/questions/41102060/typescript-extending-error-class
-    Object.setPrototypeOf(this, GetLicenseTimeoutError.prototype);
+    Object.setPrototypeOf(this, BlacklistedSessionError.prototype);
     this.message = message;
   }
 }

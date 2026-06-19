@@ -3,7 +3,6 @@ import { createDoNothingErrorAction } from './error-controller';
 import { ErrorDetails, ErrorTypes } from '../errors';
 import { Events } from '../events';
 import { ElementaryStreamTypes } from '../loader/fragment';
-import { DEFAULT_TARGET_DURATION } from '../loader/level-details';
 import { PlaylistLevelType } from '../types/loader';
 import { BufferHelper } from '../utils/buffer-helper';
 import {
@@ -12,10 +11,6 @@ import {
   pickMostCompleteCodecName,
   replaceVideoCodec,
 } from '../utils/codecs';
-import {
-  addEventListener,
-  removeEventListener,
-} from '../utils/event-listener-helper';
 import { Logger } from '../utils/logger';
 import {
   getMediaSource,
@@ -23,7 +18,6 @@ import {
   isManagedMediaSource,
 } from '../utils/mediasource-helper';
 import { stringify } from '../utils/safe-json-stringify';
-import { timeRangesToString } from '../utils/time-ranges';
 import type { FragmentTracker } from './fragment-tracker';
 import type { HlsConfig } from '../config';
 import type Hls from '../hls';
@@ -70,8 +64,6 @@ const VIDEO_CODEC_PROFILE_REPLACE =
 
 const TRACK_REMOVED_ERROR_NAME = 'HlsJsTrackRemovedError';
 
-const LOOP_FLUSH_SAFETY_MARGIN = 0.25;
-
 class HlsJsTrackRemovedError extends Error {
   constructor(message) {
     super(message);
@@ -101,6 +93,11 @@ export default class BufferController extends Logger implements ComponentAPI {
   // Last MP3 audio chunk appended
   private lastMpegAudioChunk: ChunkMetadata | null = null;
 
+  // Audio fragment blocked from appending until corresponding video appends or context changes
+  private blockedAudioAppend: {
+    op: BufferOperation;
+    frag: MediaFragment | Part;
+  } | null = null;
   // Keep track of video append position for unblocking audio
   private lastVideoAppendEnd: number = 0;
   // Whether or not to use ManagedMediaSource API and append source element to media element.
@@ -115,10 +112,6 @@ export default class BufferController extends Logger implements ComponentAPI {
     video: 0,
     audiovideo: 0,
   };
-  private appendError?: ErrorData;
-  // Tracks whether a QuotaExceededError back-buffer eviction is in progress for a given SourceBuffer type.
-  private _quotaEvictionPending: Partial<Record<SourceBufferName, boolean>> =
-    {};
   // Record of required or created buffers by type. SourceBuffer is stored in Track.buffer once created.
   private tracks: SourceBufferTrackSet = {};
   // Array of SourceBuffer type and SourceBuffer (or null). One entry per TrackSet in this.tracks.
@@ -146,7 +139,7 @@ export default class BufferController extends Logger implements ComponentAPI {
   public destroy() {
     this.unregisterListeners();
     this.details = null;
-    this.lastMpegAudioChunk = null;
+    this.lastMpegAudioChunk = this.blockedAudioAppend = null;
     this.transferData = this.overrides = undefined;
     if (this.operationQueue) {
       this.operationQueue.destroy();
@@ -217,8 +210,8 @@ export default class BufferController extends Logger implements ComponentAPI {
     }
     const transferData = this.transferData;
     if (
-      transferData &&
       !this.sourceBufferCount &&
+      transferData &&
       transferData.mediaSource === mediaSource
     ) {
       Object.assign(tracks, transferData.tracks);
@@ -247,14 +240,14 @@ export default class BufferController extends Logger implements ComponentAPI {
     ];
     this.tracks = tracks;
     this.resetQueue();
-    this.lastMpegAudioChunk = null;
+    this.resetAppendErrors();
+    this.lastMpegAudioChunk = this.blockedAudioAppend = null;
     this.lastVideoAppendEnd = 0;
   }
 
   private onManifestLoading() {
     this.bufferCodecEventsTotal = 0;
     this.details = null;
-    this.resetAppendErrors();
   }
 
   private onManifestParsed(
@@ -319,8 +312,7 @@ export default class BufferController extends Logger implements ComponentAPI {
           media.src = objectUrl;
         }
       }
-      addEventListener(media, 'emptied', this._onMediaEmptied);
-      addEventListener(media, 'error', this._onMediaError);
+      media.addEventListener('emptied', this._onMediaEmptied);
     }
   }
 
@@ -329,13 +321,12 @@ export default class BufferController extends Logger implements ComponentAPI {
       `${this.transferData?.mediaSource === ms ? 'transferred' : 'created'} media source: ${(ms.constructor as any)?.name}`,
     );
     // MediaSource listeners are arrow functions with a lexical scope, and do not need to be bound
-    addEventListener(ms, 'sourceopen', this._onMediaSourceOpen);
-    addEventListener(ms, 'sourceended', this._onMediaSourceEnded);
-    addEventListener(ms, 'sourceclose', this._onMediaSourceClose);
-
+    ms.addEventListener('sourceopen', this._onMediaSourceOpen);
+    ms.addEventListener('sourceended', this._onMediaSourceEnded);
+    ms.addEventListener('sourceclose', this._onMediaSourceClose);
     if (this.appendSource) {
-      addEventListener(ms, 'startstreaming', this._onStartStreaming);
-      addEventListener(ms, 'endstreaming', this._onEndStreaming);
+      ms.addEventListener('startstreaming', this._onStartStreaming);
+      ms.addEventListener('endstreaming', this._onEndStreaming);
     }
   }
 
@@ -415,7 +406,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
                 type,
                 bufferedTimeRanges,
                 playlistType,
-                null,
                 null,
                 true,
               );
@@ -514,16 +504,15 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
           this.onBufferReset();
         }
       }
-      removeEventListener(mediaSource, 'sourceopen', this._onMediaSourceOpen);
-      removeEventListener(mediaSource, 'sourceended', this._onMediaSourceEnded);
-      removeEventListener(mediaSource, 'sourceclose', this._onMediaSourceClose);
+      mediaSource.removeEventListener('sourceopen', this._onMediaSourceOpen);
+      mediaSource.removeEventListener('sourceended', this._onMediaSourceEnded);
+      mediaSource.removeEventListener('sourceclose', this._onMediaSourceClose);
       if (this.appendSource) {
-        removeEventListener(
-          mediaSource,
+        mediaSource.removeEventListener(
           'startstreaming',
           this._onStartStreaming,
         );
-        removeEventListener(mediaSource, 'endstreaming', this._onEndStreaming);
+        mediaSource.removeEventListener('endstreaming', this._onEndStreaming);
       }
 
       this.mediaSource = null;
@@ -533,8 +522,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     // Detach properly the MediaSource from the HTMLMediaElement as
     // suggested in https://github.com/w3c/media-source/issues/53.
     if (media) {
-      removeEventListener(media, 'emptied', this._onMediaEmptied);
-      removeEventListener(media, 'error', this._onMediaError);
+      media.removeEventListener('emptied', this._onMediaEmptied);
       if (!transferringMedia) {
         if (_objectUrl) {
           self.URL.revokeObjectURL(_objectUrl);
@@ -556,6 +544,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       }
       this.media = null;
     }
+
+    this.hls.trigger(Events.MEDIA_DETACHED, data);
   }
 
   private onBufferReset() {
@@ -587,7 +577,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     this.sourceBuffers[sourceBufferNameToIndex(type)] = [null, null];
     const track = this.tracks[type];
     if (track) {
-      this.clearBufferAppendTimeoutId(track);
       track.buffer = undefined;
     }
   }
@@ -747,14 +736,16 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     const op: BufferOperation = {
       label: 'block-audio',
       execute: () => {
-        const videoEnd = this.lastVideoAppendEnd;
+        const videoTrack = this.tracks.video;
         if (
-          videoEnd > pTime ||
-          BufferHelper.isBuffered(this.tracks.video?.buffer, pTime) ||
+          this.lastVideoAppendEnd > pTime ||
+          (videoTrack?.buffer &&
+            BufferHelper.isBuffered(videoTrack.buffer, pTime)) ||
           this.fragmentTracker.getAppendedFrag(pTime, PlaylistLevelType.MAIN)
             ?.gap === true
         ) {
-          this.unblockAudio();
+          this.blockedAudioAppend = null;
+          this.shiftAndExecuteNext('audio');
         }
       },
       onStart: () => {},
@@ -763,12 +754,15 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         this.warn('Error executing block-audio operation', error);
       },
     };
+    this.blockedAudioAppend = { op, frag: partOrFrag };
     this.append(op, 'audio', true);
   }
 
   private unblockAudio() {
-    if (this.operationQueue) {
-      this.operationQueue.unblockAudio();
+    const { blockedAudioAppend, operationQueue } = this;
+    if (blockedAudioAppend && operationQueue) {
+      this.blockedAudioAppend = null;
+      operationQueue.unblockAudio(blockedAudioAppend.op);
     }
   }
 
@@ -787,7 +781,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     if (fragBuffering.start === 0) {
       fragBuffering.start = bufferAppendingStart;
     }
-    if (partBuffering?.start === 0) {
+    if (partBuffering && partBuffering.start === 0) {
       partBuffering.start = bufferAppendingStart;
     }
 
@@ -809,24 +803,24 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     // Block audio append until overlapping video append
     const videoTrack = tracks.video;
     const videoSb = videoTrack?.buffer;
-    if (videoSb && sn !== 'initSegment' && offset !== undefined) {
-      const audioSb = audioTrack?.buffer;
+    if (videoSb && sn !== 'initSegment') {
       const partOrFrag = part || (frag as MediaFragment);
+      const blockedAudioAppend = this.blockedAudioAppend;
       if (
         type === 'audio' &&
         parent !== 'main' &&
-        !(videoTrack.ending || videoTrack.ended) &&
-        audioSb &&
-        BufferHelper.getBuffered(audioSb).length
+        !this.blockedAudioAppend &&
+        !(videoTrack.ending || videoTrack.ended)
       ) {
         const pStart = partOrFrag.start;
         const pTime = pStart + partOrFrag.duration * 0.05;
-        const vbuffered = BufferHelper.getBuffered(videoSb);
+        const vbuffered = videoSb.buffered;
         const vappending = this.currentOp('video');
         if (!vbuffered.length && !vappending) {
           // wait for video before appending audio
           this.blockAudio(partOrFrag);
         } else if (
+          !vappending &&
           !BufferHelper.isBuffered(videoSb, pTime) &&
           this.lastVideoAppendEnd < pTime
         ) {
@@ -835,15 +829,17 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         }
       } else if (type === 'video') {
         const videoAppendEnd = partOrFrag.end;
-        const diff = this.lastVideoAppendEnd - videoAppendEnd;
-        this.lastVideoAppendEnd = videoAppendEnd;
-        if (this.isAudioBlocked()) {
-          if (diff < 0 || diff > partOrFrag.duration) {
+        if (blockedAudioAppend) {
+          const audioStart = blockedAudioAppend.frag.start;
+          if (
+            videoAppendEnd > audioStart ||
+            videoAppendEnd < this.lastVideoAppendEnd ||
+            BufferHelper.isBuffered(videoSb, audioStart)
+          ) {
             this.unblockAudio();
-          } else {
-            this.executeNext('audio');
           }
         }
+        this.lastVideoAppendEnd = videoAppendEnd;
       }
     }
 
@@ -852,11 +848,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       label: `append-${type}`,
       execute: () => {
         chunkStats.executeStart = self.performance.now();
-        // this.log(
-        //   `appending "${type}" sn: ${sn}${part ? ' p: ' + part.index : ''} of ${
-        //     parent === PlaylistLevelType.MAIN ? 'level' : 'track'
-        //   } ${frag.level} cc: ${cc} offset: ${offset} bytes: ${data.byteLength}`,
-        // );
+
         const sb = this.tracks[type]?.buffer;
         if (sb) {
           if (checkTimestampOffset) {
@@ -868,25 +860,16 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         this.appendExecutor(data, type);
       },
       onStart: () => {
-        // this.log(
-        //   `updatestart "${type}" sn: ${sn}${part ? ' p: ' + part.index : ''} of ${
-        //     parent === PlaylistLevelType.MAIN ? 'level' : 'track'
-        //   } ${frag.level} cc: ${cc} offset: ${offset} bytes: ${data.byteLength}`,
-        // );
+        // logger.debug(`[buffer-controller]: ${type} SourceBuffer updatestart`);
       },
       onComplete: () => {
-        this.clearBufferAppendTimeoutId(this.tracks[type]);
-        // this.log(
-        //   `appended "${type}" sn: ${sn}${part ? ' p: ' + part.index : ''} of ${
-        //     parent === PlaylistLevelType.MAIN ? 'level' : 'track'
-        //   } ${frag.level} cc: ${cc} offset: ${offset} bytes: ${data.byteLength}`,
-        // );
+        // logger.debug(`[buffer-controller]: ${type} SourceBuffer updateend`);
         const end = self.performance.now();
         chunkStats.executeEnd = chunkStats.end = end;
         if (fragBuffering.first === 0) {
           fragBuffering.first = end;
         }
-        if (partBuffering?.first === 0) {
+        if (partBuffering && partBuffering.first === 0) {
           partBuffering.first = end;
         }
 
@@ -896,58 +879,27 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
             timeRanges[type] = BufferHelper.getBuffered(sb);
           }
         });
+        this.appendErrors[type] = 0;
+        if (type === 'audio' || type === 'video') {
+          this.appendErrors.audiovideo = 0;
+        } else {
+          this.appendErrors.audio = 0;
+          this.appendErrors.video = 0;
+        }
         this.hls.trigger(Events.BUFFER_APPENDED, {
           type,
           frag,
           part,
           chunkMeta,
-          parent,
+          parent: frag.type,
           timeRanges,
         });
       },
       onError: (error: Error) => {
-        this.clearBufferAppendTimeoutId(this.tracks[type]);
-
-        // this.log(
-        //   `append-error "${type}" sn: ${sn}${part ? ' p: ' + part.index : ''} of ${
-        //     parent === PlaylistLevelType.MAIN ? 'level' : 'track'
-        //   } ${frag.level} cc: ${cc} offset: ${offset} bytes: ${data.byteLength}`,
-        // );
-
-        const isQuotaError =
-          (error as DOMException).code === DOMException.QUOTA_EXCEEDED_ERR ||
-          error.name == 'QuotaExceededError' ||
-          `quota` in error;
-
-        if (isQuotaError) {
-          // First QuotaExceededError for this type: evict minimum back buffer
-          if (!this._quotaEvictionPending[type]) {
-            const evictEnd = this.getBackBufferEvictionTarget(
-              type,
-              data.byteLength,
-              frag.type,
-            );
-            if (evictEnd > 0) {
-              this._quotaEvictionPending[type] = true;
-              this.log(
-                `QuotaExceededError on "${type}" append sn: ${sn} - evicting back buffer to ${evictEnd.toFixed(3)}s and retrying`,
-              );
-              const removeOp = this.getFlushOp(type, 0, evictEnd);
-              const clearOp = this.getClearEvictionPendingOp(type);
-
-              this.insertNext([removeOp, operation, clearOp], type);
-              return;
-            }
-            this.warn(
-              `QuotaExceededError on "${type}" sn: ${sn} - no back buffer available to evict`,
-            );
-          }
-        }
-
         // in case any error occured while appending, put back segment in segments table
         const event: ErrorData = {
           type: ErrorTypes.MEDIA_ERROR,
-          parent,
+          parent: frag.type,
           details: ErrorDetails.BUFFER_APPEND_ERROR,
           sourceBufferName: type,
           frag,
@@ -959,67 +911,48 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         };
         const mediaError = this.media?.error;
         if (
+          (error as DOMException).code === DOMException.QUOTA_EXCEEDED_ERR ||
+          error.name == 'QuotaExceededError' ||
+          `quota` in error
+        ) {
+          // QuotaExceededError: http://www.w3.org/TR/html5/infrastructure.html#quotaexceedederror
+          // let's stop appending any segments, and report BUFFER_FULL_ERROR error
+          event.details = ErrorDetails.BUFFER_FULL_ERROR;
+        } else if (
+          (error as DOMException).code === DOMException.INVALID_STATE_ERR &&
+          this.mediaSourceOpenOrEnded &&
+          !mediaError
+        ) {
+          // Allow retry for "Failed to execute 'appendBuffer' on 'SourceBuffer': This SourceBuffer is still processing" errors
+          event.errorAction = createDoNothingErrorAction(true);
+        } else if (
           error.name === TRACK_REMOVED_ERROR_NAME &&
           this.sourceBufferCount === 0
         ) {
           // Do nothing if sourceBuffers were removed (media is detached and append was not aborted)
           event.errorAction = createDoNothingErrorAction(true);
         } else {
-          if (isQuotaError) {
-            // QuotaExceededError: http://www.w3.org/TR/html5/infrastructure.html#quotaexceedederror
-            // Eviction was already attempted or not possible — report BUFFER_FULL_ERROR
-            event.details = ErrorDetails.BUFFER_FULL_ERROR;
-          }
           const appendErrorCount = ++this.appendErrors[type];
           /* with UHD content, we could get loop of quota exceeded error until
             browser is able to evict some data from sourcebuffer. Retrying can help recover.
           */
-          const appendErrorMaxRetry = this.hls.config.appendErrorMaxRetry;
           this.warn(
-            `Failed ${appendErrorCount}/${appendErrorMaxRetry + 1} times to append segment in "${type}" sourceBuffer with error: ${error.message}`,
+            `Failed ${appendErrorCount}/${this.hls.config.appendErrorMaxRetry} times to append segment in "${type}" sourceBuffer (${mediaError ? mediaError : 'no media error'})`,
           );
-          if (appendErrorCount >= appendErrorMaxRetry) {
-            event.fatal = !isQuotaError;
-          }
-          const readyState = this.mediaSource?.readyState;
           if (
-            readyState === 'ended' ||
-            readyState === 'closed' ||
+            appendErrorCount >= this.hls.config.appendErrorMaxRetry ||
             !!mediaError
           ) {
-            // "ended" readyState on cold start https://bugs.webkit.org/show_bug.cgi?id=305712
-            this.warn(
-              `MediaSource readyState "${readyState}" during SourceBuffer${mediaErrorRecoveryMessage(event.fatal, mediaError)}`,
-            );
-            event.details = ErrorDetails.MEDIA_SOURCE_REQUIRES_RESET;
+            event.fatal = true;
           }
         }
-        this.appendError = event;
         this.hls.trigger(Events.ERROR, event);
-        if (isQuotaError && this.hls) {
-          this.trimBuffers(frag.start, 1);
-        }
       },
     };
     this.log(
-      `queuing "${type}" append sn: ${sn}${part ? ' p: ' + part.index : ''} of ${
-        parent
-      } playlist ${frag.level} cc: ${cc} offset: ${offset} bytes: ${data.byteLength}`,
+      `queuing "${type}" append sn: ${sn}${part ? ' p: ' + part.index : ''} of ${frag.type === PlaylistLevelType.MAIN ? 'level' : 'track'} ${frag.level} cc: ${cc}`,
     );
     this.append(operation, type, this.isPending(this.tracks[type]));
-  }
-
-  private getClearEvictionPendingOp(type: SourceBufferName): BufferOperation {
-    return {
-      label: 'clear',
-      execute: () => {
-        this._quotaEvictionPending[type] = false;
-        this.shiftAndExecuteNext(type);
-      },
-      onStart: () => {},
-      onComplete: () => {},
-      onError: () => {},
-    };
   }
 
   private getFlushOp(
@@ -1034,30 +967,17 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         this.removeExecutor(type, start, end);
       },
       onStart: () => {
-        // this.log(
-        //   `Started flushing ${start} -> ${end} for ${type} Source Buffer`,
-        // );
+        // logger.debug(`[buffer-controller]: Started flushing ${data.startOffset} -> ${data.endOffset} for ${type} Source Buffer`);
       },
       onComplete: () => {
-        const sb = this.tracks[type]?.buffer;
-        this.log(
-          `Remove request ${start}-${end} from ${type} Source Buffer complete > buffer: ${
-            sb ? timeRangesToString(BufferHelper.getBuffered(sb)) : '(detached)'
-          }`,
-        );
-        this.hls.trigger(Events.BUFFER_FLUSHED, { type, start, end });
+        // logger.debug(`[buffer-controller]: Finished flushing ${data.startOffset} -> ${data.endOffset} for ${type} Source Buffer`);
+        this.hls.trigger(Events.BUFFER_FLUSHED, { type });
       },
       onError: (error: Error) => {
         this.warn(
           `Failed to remove ${start}-${end} from "${type}" SourceBuffer`,
           error,
         );
-        this.hls.trigger(Events.BUFFER_FLUSHED, {
-          type,
-          start: 0,
-          end: 0,
-          error,
-        });
       },
     };
   }
@@ -1067,9 +987,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     data: BufferFlushingData,
   ) {
     const { type, startOffset, endOffset } = data;
-    if (!type || type === 'audio') {
-      this.unblockAudio();
-    }
     if (type) {
       this.append(this.getFlushOp(type, startOffset, endOffset), type);
     } else {
@@ -1111,66 +1028,22 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         stats,
         id: frag.type,
       });
-      if (!part && frag.gap && stats.retry) {
-        this.log(
-          `Nothing buffered for ${frag.type} level: ${frag.level} sn: ${frag.sn} retries ${stats.retry}`,
-        );
-      }
     };
 
     if (buffersAppendedTo.length === 0) {
-      this.log(
-        `Fragments must have at least one ElementaryStreamType set. ${frag.type} ${frag.level} ${
-          part ? `part: ${part.index} of ` : ''
-        }sn: ${frag.sn}`,
+      this.warn(
+        `Fragments must have at least one ElementaryStreamType set. type: ${frag.type} level: ${frag.level} sn: ${frag.sn}`,
       );
     }
 
     this.blockBuffers(onUnblocked, buffersAppendedTo).catch((error) => {
-      this.warn(`Fragment buffered callback ${error.message}`);
+      this.warn(`Fragment buffered callback ${error}`);
       this.stepOperationQueue(this.sourceBufferTypes);
     });
   }
 
   private onFragChanged(event: Events.FRAG_CHANGED, data: FragChangedData) {
-    const config: Readonly<HlsConfig> = this.hls?.config;
-    if (!config) {
-      return;
-    }
-    const { backBufferLength, frontBufferFlushThreshold } = config;
-    this.trimBuffers(
-      frontBufferFlushThreshold,
-      backBufferLength,
-      data.frag,
-      data.previousFrag,
-    );
-
-    // Only clear append errors on successful encounter of buffered media. Init segments may complete without error for unsupported media.
-    const elementaryStreams = data.frag.elementaryStreams;
-    const { appendErrors } = this;
-    const appendErrorType = this.appendError?.sourceBufferName;
-
-    Object.keys(elementaryStreams).forEach((type) => {
-      if (!elementaryStreams[type]) {
-        return;
-      }
-      appendErrors[type] = 0;
-      if (type === appendErrorType) {
-        this.appendError = undefined;
-      }
-      if (type === 'audio' || type === 'video') {
-        appendErrors.audiovideo = 0;
-        if (appendErrorType === 'audiovideo') {
-          this.appendError = undefined;
-        }
-      } else {
-        appendErrors.audio = 0;
-        appendErrors.video = 0;
-        if (appendErrorType !== 'audiovideo') {
-          this.appendError = undefined;
-        }
-      }
-    });
+    this.trimBuffers();
   }
 
   public get bufferedToEnd(): boolean {
@@ -1189,7 +1062,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
   }
 
   // on BUFFER_EOS mark matching sourcebuffer(s) as "ending" and "ended" and queue endOfStream after remaining operations(s)
-  // a nullish data.type will mark all buffers as EOS.
+  // an undefined data.type will mark all buffers as EOS.
   private onBufferEos(event: Events.BUFFER_EOS, data: BufferEOSData) {
     this.sourceBuffers.forEach(([type]) => {
       if (type) {
@@ -1210,13 +1083,12 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       !this.sourceBuffers.some(([type]) => type && !this.tracks[type]?.ended);
 
     if (allTracksEnding) {
-      this.unblockAudio();
       if (allowEndOfStream) {
         this.log(`Queueing EOS`);
         this.blockUntilOpen(() => {
           this.tracksEnded();
           const { mediaSource } = this;
-          if (mediaSource?.readyState !== 'open') {
+          if (!mediaSource || mediaSource.readyState !== 'open') {
             if (mediaSource) {
               this.log(
                 `Could not call mediaSource.endOfStream(). mediaSource.readyState: ${mediaSource.readyState}`,
@@ -1281,41 +1153,15 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     }
   }
 
-  // Returns the end position to evict back buffer to on QuotaExceededError,
-  // or 0 if there is nothing to evict. Delegates to the fragment tracker which
-  // walks buffered fragments oldest-first using actual byte sizes to find the
-  // minimum eviction needed to fit the new segment.
-  private getBackBufferEvictionTarget(
-    type: SourceBufferName,
-    segmentBytes: number,
-    playlistType: PlaylistLevelType,
-  ): number {
-    const { media } = this;
-    if (!media) {
-      return 0;
-    }
-    return this.fragmentTracker.getBackBufferEvictionEnd(
-      media.currentTime,
-      playlistType,
-      segmentBytes,
-    );
-  }
-
   private resetAppendErrors() {
     this.appendErrors = {
       audio: 0,
       video: 0,
       audiovideo: 0,
     };
-    this.appendError = undefined;
   }
 
-  private trimBuffers(
-    frontBufferFlushThreshold: number,
-    backBufferLength: number,
-    frag?: MediaFragment,
-    previousFrag?: MediaFragment | null,
-  ) {
+  private trimBuffers() {
     const { hls, details, media } = this;
     if (!media || details === null) {
       return;
@@ -1330,35 +1176,17 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     const targetDuration = details.levelTargetDuration;
 
     // Support for deprecated liveBackBufferLength
-    backBufferLength =
+    const backBufferLength =
       details.live && config.liveBackBufferLength !== null
         ? config.liveBackBufferLength
-        : backBufferLength;
+        : config.backBufferLength;
 
-    let targetBackBufferPosition = -Infinity;
     if (Number.isFinite(backBufferLength) && backBufferLength >= 0) {
       const maxBackBufferLength = Math.max(backBufferLength, targetDuration);
-      targetBackBufferPosition =
+      const targetBackBufferPosition =
         Math.floor(currentTime / targetDuration) * targetDuration -
         maxBackBufferLength;
-    }
 
-    // For looped media with a quality upgrade, extend the flush position
-    // to remove lower-quality segments from the back buffer.
-    if (frag) {
-      const loopFlushEnd = this.getLoopBackBufferFlushEnd(
-        frag,
-        previousFrag ?? null,
-      );
-      if (loopFlushEnd > 0) {
-        targetBackBufferPosition = Math.max(
-          targetBackBufferPosition,
-          loopFlushEnd,
-        );
-      }
-    }
-
-    if (targetBackBufferPosition > 0) {
       this.flushBackBuffer(
         currentTime,
         targetDuration,
@@ -1366,6 +1194,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       );
     }
 
+    const frontBufferFlushThreshold = config.frontBufferFlushThreshold;
     if (
       Number.isFinite(frontBufferFlushThreshold) &&
       frontBufferFlushThreshold > 0
@@ -1386,57 +1215,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
         targetFrontBufferPosition,
       );
     }
-  }
-
-  /**
-   * For looped media, determine the back buffer flush position to remove
-   * lower-quality segments on a quality upgrade. Returns 0 if no flush is needed.
-   */
-  private getLoopBackBufferFlushEnd(
-    frag: MediaFragment,
-    previousFrag: MediaFragment | null,
-  ): number {
-    const { media } = this;
-    if (
-      this.hls?.config.loopBackBufferFlush === false ||
-      !media?.loop ||
-      !previousFrag ||
-      frag.level <= previousFrag.level
-    ) {
-      return 0;
-    }
-
-    const { video, audiovideo } = frag.elementaryStreams;
-    if (video?.partial || audiovideo?.partial) {
-      return 0;
-    }
-
-    const flushEnd =
-      this.getEarliestElementaryStreamStart(frag) - LOOP_FLUSH_SAFETY_MARGIN;
-    if (flushEnd <= 0) {
-      return 0;
-    }
-
-    this.log(
-      `Flushing lower quality back buffer for loop: level ${frag.level}, range [0-${flushEnd.toFixed(3)}]`,
-    );
-    return flushEnd;
-  }
-
-  private getEarliestElementaryStreamStart(frag: MediaFragment): number {
-    const { audio, video, audiovideo } = frag.elementaryStreams;
-    let earliest = frag.start;
-    if (audiovideo) {
-      earliest = Math.min(earliest, audiovideo.startDTS);
-    } else {
-      if (audio) {
-        earliest = Math.min(earliest, audio.startDTS);
-      }
-      if (video) {
-        earliest = Math.min(earliest, video.startDTS);
-      }
-    }
-    return earliest;
   }
 
   private flushBackBuffer(
@@ -1462,12 +1240,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
             this.hls.trigger(Events.LIVE_BACK_BUFFER_REACHED, {
               bufferEnd: targetBackBufferPosition,
             });
-          } else if (
-            track?.ended &&
-            !(
-              this.media?.loop && this.hls?.config.loopBackBufferFlush !== false
-            )
-          ) {
+          } else if (track?.ended) {
             this.log(
               `Cannot flush ${type} back buffer while SourceBuffer is in ended state`,
             );
@@ -1571,7 +1344,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     end?: number;
   }) {
     const mediaSource = this.mediaSource;
-    if (!mediaSource || !this.media || mediaSource.readyState !== 'open') {
+    if (!this.media || !mediaSource || mediaSource.readyState !== 'open') {
       return;
     }
     if (mediaSource.duration !== duration) {
@@ -1707,15 +1480,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     this.bufferCreated();
   }
 
-  private clearBufferAppendTimeoutId(track?: SourceBufferTrack): void {
-    if (!track) {
-      return;
-    }
-
-    self.clearTimeout(track.bufferAppendTimeoutId);
-    track.bufferAppendTimeoutId = undefined;
-  }
-
   private getTrackCodec(track: BaseTrack, trackName: SourceBufferName): string {
     // Use supplemental video codec when supported when adding SourceBuffer (#5558)
     const supplementalCodec = track.supplemental;
@@ -1766,13 +1530,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
           // If media was ejected check for a change. Added ranges are redundant with changes on 'updateend' event.
           const removedRanges = event.removedRanges;
           if (removedRanges?.length) {
-            this.log(
-              `${type} buffer removed ${timeRangesToString(removedRanges)}`,
-            );
             this.hls.trigger(Events.BUFFER_FLUSHED, {
               type: type,
-              start: removedRanges.start(0),
-              end: removedRanges.end(removedRanges.length - 1),
             });
           }
         },
@@ -1790,8 +1549,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       return;
     }
     // once received, don't listen anymore to sourceopen event
-    removeEventListener(mediaSource, 'sourceopen', this._onMediaSourceOpen);
-    removeEventListener(media, 'emptied', this._onMediaEmptied);
+    mediaSource.removeEventListener('sourceopen', this._onMediaSourceOpen);
+    media.removeEventListener('emptied', this._onMediaEmptied);
     this.updateDuration();
     this.hls.trigger(Events.MEDIA_ATTACHED, {
       media,
@@ -1805,35 +1564,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
 
   private _onMediaSourceClose = () => {
     this.log('Media source closed');
-    // Safari/WebKit bug: MediaSource becomes invalid after bfcache restoration.
-    // When the user navigates back, the MediaSource is in a 'closed' state and cannot be used.
-    // If sourceclose fires while media is still attached, trigger recovery to reattach media.
-    if (this.media) {
-      const mediaError = this.media.error;
-      const { appendError, appendErrors } = this;
-      let fatal = false;
-      if (!appendError && mediaError) {
-        // decode error with no append error
-        const appendErrorCount = Math.max(
-          ++appendErrors.audio,
-          ++appendErrors.video,
-          ++appendErrors.audiovideo,
-        );
-        fatal = appendErrorCount >= this.hls.config.appendErrorMaxRetry;
-      }
-      const error = new Error(
-        `MediaSource closed while media attached${mediaErrorRecoveryMessage(fatal, mediaError)}`,
-      );
-      this.warn(error);
-      this.hls.trigger(
-        Events.ERROR,
-        Object.assign({ fatal }, appendError, {
-          type: ErrorTypes.MEDIA_ERROR,
-          details: ErrorDetails.MEDIA_SOURCE_REQUIRES_RESET,
-          error,
-        }),
-      );
-    }
   };
 
   private _onMediaSourceEnded = () => {
@@ -1845,15 +1575,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     if (mediaSrc !== _objectUrl) {
       this.error(
         `Media element src was set while attaching MediaSource (${_objectUrl} > ${mediaSrc})`,
-      );
-    }
-  };
-
-  private _onMediaError = () => {
-    const { media } = this;
-    if (media) {
-      this.log(
-        `Media error (code: ${media.error?.code}): ${media.error?.message}`,
       );
     }
   };
@@ -1881,24 +1602,14 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       return;
     }
     operation.onComplete();
-
-    const updating = this.tracks[type]?.buffer?.updating;
-    if (updating) {
-      this.log(`${type} SourceBuffer updating on "updateend"`);
-      this.blockUntilOpen(() => {
-        this.shiftAndExecuteNext(type);
-      });
-      return;
-    }
     this.shiftAndExecuteNext(type);
   }
 
   private onSBUpdateError(type: SourceBufferName, event: Event) {
-    const readyState = this.mediaSource?.readyState;
     const error = new Error(
-      `${type} SourceBuffer error. MediaSource readyState: ${readyState}`,
+      `${type} SourceBuffer error. MediaSource readyState: ${this.mediaSource?.readyState}`,
     );
-    this.error(`${error.message}`, event);
+    this.error(`${error}`, event);
     // according to http://www.w3.org/TR/media-source/#sourcebuffer-append-error
     // SourceBuffer errors are not necessarily fatal; if so, the HTMLMediaElement will fire an error event
     this.hls.trigger(Events.ERROR, {
@@ -1942,9 +1653,11 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     const track = this.tracks[type];
     const sb = track?.buffer;
     if (!media || !mediaSource || !sb) {
-      throw new Error(
+      this.warn(
         `Attempting to remove from the ${type} SourceBuffer, but it does not exist`,
       );
+      this.shiftAndExecuteNext(type);
+      return;
     }
     const mediaDuration = Number.isFinite(media.duration)
       ? media.duration
@@ -1953,10 +1666,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       ? mediaSource.duration
       : Infinity;
     const removeStart = Math.max(0, startOffset);
-    if (removeStart >= msDuration) {
-      this.currentOp(type)?.onComplete();
-      return;
-    }
     const removeEnd = Math.min(endOffset, mediaDuration, msDuration);
     if (removeEnd > removeStart && (!track.ending || track.ended)) {
       track.ended = false;
@@ -1965,9 +1674,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       );
       sb.remove(removeStart, removeEnd);
     } else {
-      throw new Error(
-        `Cannot remove ${removeEnd <= removeStart ? `invalid range (${removeStart} >= ${removeEnd}) ` : ''}from the ${type} SourceBuffer${track.ending ? ' while track ending' : ''}`,
-      );
+      // Cycle the queue
+      this.shiftAndExecuteNext(type);
     }
   }
 
@@ -1985,72 +1693,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     }
     track.ending = false;
     track.ended = false;
-
-    if (this.hls.config.appendTimeout !== Infinity) {
-      const appendTimeoutTime = this.calculateAppendTimeoutTime(sb);
-
-      track.bufferAppendTimeoutId = self.setTimeout(
-        () => this.appendTimeoutHandler(type, sb, appendTimeoutTime),
-        appendTimeoutTime,
-      );
-    }
-
     sb.appendBuffer(data);
-  }
-
-  private appendTimeoutHandler(
-    type: SourceBufferName,
-    sb: ExtendedSourceBuffer,
-    appendTimeoutTime: number,
-  ) {
-    this.log(
-      `Received timeout after ${appendTimeoutTime}ms for append on ${type} source buffer. Aborting and triggering error.`,
-    );
-
-    try {
-      sb.abort();
-    } catch (e) {
-      this.log(
-        `Failed to abort append on ${type} source buffer after timeout.`,
-      );
-    }
-
-    const operation = this.currentOp(type);
-    if (operation) {
-      operation.onError(new Error(`${type}-append-timeout`));
-    }
-  }
-
-  private calculateAppendTimeoutTime(sb: ExtendedSourceBuffer): number {
-    let targetDuration = DEFAULT_TARGET_DURATION;
-
-    if (this.details) {
-      targetDuration = this.details.levelTargetDuration;
-    }
-
-    // 2 Target durations
-    let desiredDefaultTimeoutValue = 2 * targetDuration * 1000;
-
-    if (this.media === null) {
-      return desiredDefaultTimeoutValue;
-    }
-
-    const activeBufferedRange = BufferHelper.bufferInfo(
-      sb,
-      this.media.currentTime,
-      0,
-    );
-
-    if (!activeBufferedRange.len) {
-      return desiredDefaultTimeoutValue;
-    }
-
-    desiredDefaultTimeoutValue = Math.max(
-      activeBufferedRange.len * 1000,
-      desiredDefaultTimeoutValue,
-    );
-
-    return Math.max(this.hls.config.appendTimeout, desiredDefaultTimeoutValue);
   }
 
   private blockUntilOpen(callback: () => void) {
@@ -2084,17 +1727,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     return !!track && !track.buffer;
   }
 
-  private isAudioBlocked(): boolean {
-    return this.currentOp('audio')?.label === 'block-audio';
-  }
-
-  private isAudioBlocking(): boolean {
-    if (this.operationQueue) {
-      return this.operationQueue.audioBlocking();
-    }
-    return false;
-  }
-
   // Enqueues an operation to each SourceBuffer queue which, upon execution, resolves a promise. When all promises
   // resolve, the onUnblocked function is executed. Functions calling this method do not need to unblock the queue
   // upon completion, since we already do it here
@@ -2108,12 +1740,14 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     }
     const { operationQueue } = this;
 
-    const audioAlreadyBlocked =
-      bufferNames.length === 2 && this.isAudioBlocking();
     // logger.debug(`[buffer-controller]: Blocking ${buffers} SourceBuffer`);
-    const blockingOperations = audioAlreadyBlocked
-      ? [this.appendBlocker('video')]
-      : bufferNames.map((type) => this.appendBlocker(type));
+    const blockingOperations = bufferNames.map((type) =>
+      this.appendBlocker(type),
+    );
+    const audioBlocked = bufferNames.length > 1 && !!this.blockedAudioAppend;
+    if (audioBlocked) {
+      this.unblockAudio();
+    }
     return Promise.all(blockingOperations).then((result) => {
       if (operationQueue !== this.operationQueue) {
         return;
@@ -2130,7 +1764,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       // Only cycle the queue if the SB is not updating. There's a bug in Chrome which sets the SB updating flag to
       // true when changing the MediaSource duration (https://bugs.chromium.org/p/chromium/issues/detail?id=959359&can=2&q=mediasource%20duration)
       // While this is a workaround, it's probably useful to have around
-      if (!sb || sb.updating || (type === 'audio' && this.isAudioBlocked())) {
+      if (!sb || sb.updating) {
         return;
       }
       this.shiftAndExecuteNext(type);
@@ -2144,12 +1778,6 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
   ) {
     if (this.operationQueue) {
       this.operationQueue.append(operation, type, pending);
-    }
-  }
-
-  private insertNext(operations: BufferOperation[], type: SourceBufferName) {
-    if (this.operationQueue) {
-      this.operationQueue.insertNext(operations, type);
     }
   }
 
@@ -2214,7 +1842,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
     }
     const listener = fn.bind(this, type);
     track.listeners.push({ event, listener });
-    addEventListener(buffer, event, listener);
+    buffer.addEventListener(event, listener);
   }
 
   private removeBufferListeners(type: SourceBufferName) {
@@ -2227,7 +1855,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => (key === 'initSe
       return;
     }
     track.listeners.forEach((l) => {
-      removeEventListener(buffer, l.event, l.listener);
+      buffer.removeEventListener(l.event, l.listener);
     });
     track.listeners.length = 0;
   }
@@ -2249,11 +1877,4 @@ function addSource(media: HTMLMediaElement, url: string) {
 
 function sourceBufferNameToIndex(type: SourceBufferName) {
   return type === 'audio' ? 1 : 0;
-}
-
-function mediaErrorRecoveryMessage(
-  fatal: boolean,
-  mediaError: MediaError | null | undefined,
-) {
-  return `${fatal ? '' : ' - triggering recovery'}${mediaError ? ' with HTMLMediaElement Error: ' + mediaError.message : ''}`;
 }

@@ -129,9 +129,6 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * By setting that value to `false`, you anounce to the `SegmentQueue`
    * that it should not wait for an initialization segment before parsing a
    * media segment.
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * reset. Used for debugging matters, especially for debug log
-   * inspection.
    * @returns {Object} - `SharedReference` on which the queue of segment for
    * that content can be communicated and updated. See type for more
    * information.
@@ -139,14 +136,13 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
   public resetForContent(
     content: ISegmentQueueContext,
     hasInitSegment: boolean,
-    reason: string | undefined,
   ): SharedReference<ISegmentQueueItem> {
-    this._currentContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue reset");
+    this._currentContentInfo?.currentCanceller.cancel();
     const downloadQueue = new SharedReference<ISegmentQueueItem>({
       initSegment: null,
       segmentQueue: [],
     });
-    const currentCanceller = new TaskCanceller("SegmentQueue " + content.adaptation.type);
+    const currentCanceller = new TaskCanceller();
     currentCanceller.signal.register(() => {
       downloadQueue.finish();
     });
@@ -169,7 +165,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           log.debug("SF", "Media segment can be loaded again, restarting queue.", {
             type: content.adaptation.type,
           });
-          this._restartMediaSegmentDownloadingQueue(currentContentInfo, "interrupt end");
+          this._restartMediaSegmentDownloadingQueue(currentContentInfo);
         }
       },
       { clearSignal: currentCanceller.signal },
@@ -199,10 +195,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
           log.debug("SF", "no more media segment to request. Cancelling queue.", {
             type: content.adaptation.type,
           });
-          this._restartMediaSegmentDownloadingQueue(
-            currentContentInfo,
-            "media segment queue empty",
-          );
+          this._restartMediaSegmentDownloadingQueue(currentContentInfo);
           return;
         } else if (currentSegmentRequest === null) {
           // There's no request although there are needed segments: start requests
@@ -210,10 +203,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             type: content.adaptation.type,
             queueLength: segmentQueue.length,
           });
-          this._restartMediaSegmentDownloadingQueue(
-            currentContentInfo,
-            "media segment queue start",
-          );
+          this._restartMediaSegmentDownloadingQueue(currentContentInfo);
           return;
         } else {
           const nextItem = segmentQueue[0];
@@ -222,10 +212,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             log.debug("SF", "Next media segment changed, cancelling previous", {
               type: content.adaptation.type,
             });
-            this._restartMediaSegmentDownloadingQueue(
-              currentContentInfo,
-              "next media segment changed",
-            );
+            this._restartMediaSegmentDownloadingQueue(currentContentInfo);
             return;
           }
           if (currentSegmentRequest.priority !== nextItem.priority) {
@@ -266,11 +253,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
             type: content.adaptation.type,
           });
         }
-        this._restartInitSegmentDownloadingQueue(
-          currentContentInfo,
-          next.initSegment,
-          "init segment queue empty",
-        );
+        this._restartInitSegmentDownloadingQueue(currentContentInfo, next.initSegment);
       },
       { emitCurrentValue: true, clearSignal: currentCanceller.signal },
     );
@@ -282,29 +265,20 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * Stop the currently-active `SegmentQueue`.
    *
    * Do nothing if no queue is active.
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * stop. Used for debugging matters, especially for debug log
-   * inspection.
    */
-  public stop(reason: string | undefined) {
-    this._currentContentInfo?.currentCanceller.cancel(reason ?? "SegmentQueue stop");
+  public stop() {
+    this._currentContentInfo?.currentCanceller.cancel();
     this._currentContentInfo = null;
   }
 
   /**
    * Internal logic performing media segment requests.
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * restart. Used for debugging matters, especially for debug log
-   * inspection.
    */
   private _restartMediaSegmentDownloadingQueue(
     contentInfo: ISegmentQueueContentInfo,
-    reason: string | undefined,
   ): void {
     if (contentInfo.mediaSegmentRequest !== null) {
-      contentInfo.mediaSegmentRequest.canceller.cancel(
-        reason ?? "SegmentQueue media restart",
-      );
+      contentInfo.mediaSegmentRequest.canceller.cancel();
     }
 
     const { downloadQueue, content, initSegmentInfoRef, currentCanceller } = contentInfo;
@@ -325,9 +299,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         this.trigger("emptyQueue", null);
         return;
       }
-      const canceller = new TaskCanceller(
-        "SegmentQueue media segments queue " + content.adaptation.type,
-      );
+      const canceller = new TaskCanceller();
       const unlinkCanceller =
         currentCanceller === null
           ? noop
@@ -475,7 +447,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
         unlinkCanceller();
         if (!isComplete) {
           isComplete = true;
-          this.stop("request err");
+          this.stop();
           this.trigger("error", error);
         }
       });
@@ -489,29 +461,21 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
    * Internal logic performing initialization segment requests.
    * @param {Object} contentInfo
    * @param {Object} queuedInitSegment
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * dispose. Used for debugging matters, especially for debug log
-   * inspection.
    */
   private _restartInitSegmentDownloadingQueue(
     contentInfo: ISegmentQueueContentInfo,
     queuedInitSegment: IQueuedSegment | null,
-    reason: string | undefined,
   ): void {
     const { content, initSegmentInfoRef } = contentInfo;
 
     if (contentInfo.initSegmentRequest !== null) {
-      contentInfo.initSegmentRequest.canceller.cancel(
-        reason ?? "SegmentQueue init restart",
-      );
+      contentInfo.initSegmentRequest.canceller.cancel();
     }
     if (queuedInitSegment === null) {
       return;
     }
 
-    const canceller = new TaskCanceller(
-      "SegmentQueue init segment " + content.adaptation.type,
-    );
+    const canceller = new TaskCanceller();
     const unlinkCanceller =
       contentInfo.currentCanceller === null
         ? noop
@@ -565,7 +529,7 @@ export default class SegmentQueue<T> extends EventEmitter<ISegmentQueueEvent<T>>
       unlinkCanceller();
       if (!isComplete) {
         isComplete = true;
-        this.stop("request err");
+        this.stop();
         this.trigger("error", error);
       }
     });
@@ -595,8 +559,8 @@ export interface ISegmentQueueEvent<T> {
    * You can now push that segment to its corresponding buffer and use its parsed
    * metadata.
    *
-   * Only sent if an initialization segment exists (when the `hasInitSegment`
-   * option has been set to `true`).
+   * Only sent if an initialization segment exists (when the `SegmentQueue`'s
+   * `hasInitSegment` constructor option has been set to `true`).
    * In that case, an `IParsedInitSegmentEvent` will always be sent before any
    * `IParsedSegmentEvent` event is sent.
    */
@@ -605,9 +569,10 @@ export interface ISegmentQueueEvent<T> {
    * Notify that a media chunk (decodable sub-part of a media segment) has been
    * loaded and parsed.
    *
-   * If an initialization segment exists (when the `hasInitSegment` option has
-   * been set to `true`), an `IParsedSegmentEvent` will always be sent AFTER
-   * the `IParsedInitSegmentEvent` event.
+   * If an initialization segment exists (when the `SegmentQueue`'s
+   * `hasInitSegment` constructor option has been set to `true`), an
+   * `IParsedSegmentEvent` will always be sent AFTER the `IParsedInitSegmentEvent`
+   * event.
    *
    * It can now be pushed to its corresponding buffer. Note that there might be
    * multiple `IParsedSegmentEvent` for a single segment, if that segment is

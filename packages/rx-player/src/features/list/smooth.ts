@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import initializeCoreEntry from "../../core/entry";
-import { MonoThreadCoreInterface } from "../../main_thread/core_interface/monothread";
 import MediaSourceContentInitializer from "../../main_thread/init/media_source_content_initializer";
 import smooth from "../../transports/smooth";
 import type { IFeaturesObject } from "../types";
@@ -28,11 +26,7 @@ function addSmoothFeature(features: IFeaturesObject): void {
   if (features.transports.smooth === undefined) {
     features.transports.smooth = smooth;
   }
-  features.monothread = {
-    init: MediaSourceContentInitializer,
-    coreInterface: MonoThreadCoreInterface,
-    initializeCoreEntry,
-  };
+  features.mainThreadMediaSourceInit = MediaSourceContentInitializer;
 }
 
 export { addSmoothFeature as SMOOTH };

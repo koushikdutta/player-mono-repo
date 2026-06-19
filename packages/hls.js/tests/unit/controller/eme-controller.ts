@@ -1,44 +1,37 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import { EventEmitter } from 'eventemitter3';
-import { fakeXhr } from 'nise';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import EMEController from '../../../src/controller/eme-controller';
 import { ErrorDetails } from '../../../src/errors';
 import { Events } from '../../../src/events';
-import { Fragment } from '../../../src/loader/fragment';
 import { LevelKey } from '../../../src/loader/level-key';
-import { PlaylistLevelType } from '../../../src/types/loader';
 import {
   KeySystemFormats,
   KeySystems,
 } from '../../../src/utils/mediakeys-helper';
 import HlsMock from '../../mocks/hls.mock';
 import type { MediaKeySessionContext } from '../../../src/controller/eme-controller';
-import type { EncryptedFragment } from '../../../src/loader/fragment';
 import type { MediaAttachedData } from '../../../src/types/events';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
-type EMEControllerTestable = Omit<EMEController, 'hls' | 'mediaKeySessions'> & {
+type EMEControllerTestable = Omit<
+  EMEController,
+  'hls' | 'keyUriToSessionPromise' | 'mediaKeySessions' | 'keyUriToLevelKeys'
+> & {
   hls: HlsMock;
   mediaKeySessions: MediaKeySessionContext[];
-  activeKeys: {
-    main?: EncryptedFragment;
-    audio?: EncryptedFragment;
-    previous?: EncryptedFragment[];
+  keyIdToKeySessionPromise: {
+    [keyId: string]: Promise<MediaKeySessionContext> | undefined;
   };
   onMediaAttached: (
     event: Events.MEDIA_ATTACHED,
     data: MediaAttachedData,
   ) => void;
   onMediaDetached: () => void;
-  onManifestLoaded: (
-    event: Events.MANIFEST_LOADED,
-    data: { sessionKeys: LevelKey[] },
-  ) => void;
   media: HTMLMediaElement | null;
-  keyFormatPromise: Promise<KeySystemFormats> | null;
   getKeyStatuses: (mediaKeySessionContext: MediaKeySessionContext) => {
     [keyId: string]: MediaKeyStatus;
   };
@@ -108,7 +101,7 @@ class MediaKeySessionMock extends EventEmitter implements MediaKeySession {
       forEach(callbackfn, thisArg?) {
         return keyStatuses.forEach(callbackfn, thisArg);
       },
-    } as any as MediaKeyStatusMap; // missing entries, keys, and values of Iterable
+    };
   }
   dispatchEvent() {
     return true;
@@ -156,7 +149,7 @@ const setupEach = function (config) {
   };
   media = new MediaMock();
   emeController = new EMEController(hls as any) as any as EMEControllerTestable;
-  sinonFakeXMLHttpRequestStatic = fakeXhr.useFakeXMLHttpRequest();
+  sinonFakeXMLHttpRequestStatic = sinon.useFakeXMLHttpRequest();
 };
 
 const getParsedLevelKey = (
@@ -167,15 +160,6 @@ const getParsedLevelKey = (
   levelKey.keyId = new Uint8Array(16);
   levelKey.pssh = new Uint8Array(16);
   return levelKey;
-};
-
-const getEncryptedFrag = (levelKey: LevelKey) => {
-  const encryptedFrag = new Fragment(PlaylistLevelType.MAIN, '');
-  encryptedFrag.levelkeys = {
-    [levelKey.keyFormat]: levelKey,
-  };
-  encryptedFrag.setKeyFormat(levelKey.keyFormat as KeySystemFormats);
-  return encryptedFrag as EncryptedFragment;
 };
 
 describe('EMEController', function () {
@@ -224,8 +208,15 @@ describe('EMEController', function () {
     expect(reqMediaKsAccessSpy).callCount(0);
 
     const levelKey = getParsedLevelKey();
-    const encryptedFrag = getEncryptedFrag(levelKey);
-    const emePromise = emeController.loadKey(encryptedFrag);
+    const emePromise = emeController.loadKey({
+      frag: {} as any,
+      keyInfo: {
+        decryptdata: levelKey,
+        keyLoadPromise: null,
+        loader: null,
+        mediaKeySessionContext: null,
+      },
+    });
 
     expect(emePromise).to.be.a('Promise');
     return emePromise.finally(() => {
@@ -278,9 +269,19 @@ describe('EMEController', function () {
     expect(media.setMediaKeys).callCount(0);
     expect(reqMediaKsAccessSpy).callCount(0);
 
-    const levelKey = getParsedLevelKey();
-    const encryptedFrag = getEncryptedFrag(levelKey);
-    const emePromise = emeController.loadKey(encryptedFrag);
+    const emePromise = emeController.loadKey({
+      frag: {},
+      keyInfo: {
+        decryptdata: {
+          encrypted: true,
+          method: 'SAMPLE-AES',
+          keyFormat: 'com.apple.streamingkeydelivery',
+          uri: 'data://key-uri',
+          keyId: new Uint8Array(16),
+          pssh: new Uint8Array(16),
+        },
+      },
+    } as any);
 
     expect(emePromise).to.be.a('Promise');
     return emePromise.finally(() => {
@@ -366,9 +367,9 @@ describe('EMEController', function () {
         type: 'main',
       } as any)
       .then(() => {
-        expect(emeController.activeKeys).to.deep.equal(
+        expect(emeController.keyIdToKeySessionPromise).to.deep.equal(
           {},
-          '`activeKeys` should be an empty dictionary when no playlisty-keys are found',
+          '`keyIdToKeySessionPromise` should be an empty dictionary when no key IDs are found',
         );
       });
   });
@@ -391,16 +392,13 @@ describe('EMEController', function () {
       },
     });
 
-    const keySession = new MediaKeySessionMock2();
     const levelKey = getParsedLevelKey();
+    const keySession = new MediaKeySessionMock2();
     const mockMediaKeySessionContext: MediaKeySessionContext = {
+      decryptdata: levelKey,
       keySystem: KeySystems.FAIRPLAY,
       mediaKeys: new MediaKeysMock(),
       mediaKeysSession: keySession,
-      keyRequests: {},
-      keyStatuses: {},
-      createdFor: { levelKey, reason: 'playlist-key' },
-      initialized: false,
     };
 
     const keyStatuses = emeController.getKeyStatuses(
@@ -449,15 +447,35 @@ describe('EMEController', function () {
     emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
       media: media as any as HTMLMediaElement,
     });
-
-    const levelKey = getParsedLevelKey();
-    const encryptedFrag = getEncryptedFrag(levelKey);
-    return emeController.loadKey(encryptedFrag).then(() => {
-      expect(mediaKeysSetServerCertificateSpy).to.have.been.calledOnce;
-      expect(mediaKeysSetServerCertificateSpy).to.have.been.calledWith(
-        sinon.match({ byteLength: 6 }),
-      );
-    });
+    return emeController
+      .loadKey({
+        frag: {},
+        keyInfo: {
+          decryptdata: {
+            encrypted: true,
+            method: 'SAMPLE-AES',
+            uri: 'data://key-uri',
+            keyFormatVersions: [1],
+            keyId: new Uint8Array(16),
+            pssh: new Uint8Array(16),
+          },
+        },
+      } as any)
+      .then(() => {
+        expect(
+          emeController.keyIdToKeySessionPromise[
+            '00000000000000000000000000000000'
+          ],
+        ).to.be.a('Promise');
+        return emeController.keyIdToKeySessionPromise[
+          '00000000000000000000000000000000'
+        ]!.finally(() => {
+          expect(mediaKeysSetServerCertificateSpy).to.have.been.calledOnce;
+          expect(mediaKeysSetServerCertificateSpy).to.have.been.calledWith(
+            sinon.match({ byteLength: 6 }),
+          );
+        });
+      });
   });
 
   it('should fetch the server certificate and trigger update failed error', function () {
@@ -506,28 +524,43 @@ describe('EMEController', function () {
       }, 0);
     };
 
-    const levelKey = getParsedLevelKey();
-    levelKey.pssh = null;
-    const encryptedFrag = getEncryptedFrag(levelKey);
-
     emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
       media: media as any as HTMLMediaElement,
     });
-
     emeController
-      .loadKey(encryptedFrag)
-      .catch(() => {})
-      .finally(() => {
-        expect(mediaKeysSetServerCertificateSpy).to.have.been.calledOnce;
-        expect((mediaKeysSetServerCertificateSpy.args[0] as any)[0]).to.equal(
-          xhrInstance.response,
-        );
-
-        expect(emeController.hls.trigger).to.have.been.calledOnce;
-        expect(emeController.hls.trigger.args[0][1].details).to.equal(
-          ErrorDetails.KEY_SYSTEM_SERVER_CERTIFICATE_UPDATE_FAILED,
-        );
+      .loadKey({
+        frag: {},
+        keyInfo: {
+          decryptdata: {
+            encrypted: true,
+            method: 'SAMPLE-AES',
+            uri: 'data://key-uri',
+            keyId: new Uint8Array(16),
+          },
+        },
+      } as any)
+      .catch((error) => {
+        // expected?
       });
+
+    expect(
+      emeController.keyIdToKeySessionPromise[
+        '00000000000000000000000000000000'
+      ],
+    ).to.be.a('Promise');
+    return emeController.keyIdToKeySessionPromise[
+      '00000000000000000000000000000000'
+    ]!.catch(() => {}).finally(() => {
+      expect(mediaKeysSetServerCertificateSpy).to.have.been.calledOnce;
+      expect((mediaKeysSetServerCertificateSpy.args[0] as any)[0]).to.equal(
+        xhrInstance.response,
+      );
+
+      expect(emeController.hls.trigger).to.have.been.calledOnce;
+      expect(emeController.hls.trigger.args[0][1].details).to.equal(
+        ErrorDetails.KEY_SYSTEM_SERVER_CERTIFICATE_UPDATE_FAILED,
+      );
+    });
   });
 
   it('should fetch the server certificate and trigger request failed error', function () {
@@ -569,128 +602,38 @@ describe('EMEController', function () {
       }, 0);
     };
 
-    const levelKey = getParsedLevelKey();
-    levelKey.pssh = null;
-    const encryptedFrag = getEncryptedFrag(levelKey);
-
     emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
       media: media as any as HTMLMediaElement,
     });
     emeController
-      .loadKey(encryptedFrag)
-      .catch(() => {})
-      .finally(() => {
-        expect(emeController.hls.trigger).to.have.been.calledOnce;
-        expect(emeController.hls.trigger.args[0][1].details).to.equal(
-          ErrorDetails.KEY_SYSTEM_SERVER_CERTIFICATE_REQUEST_FAILED,
-        );
-      });
-  });
-
-  it('should reject pending session-key key-system selection with invalid state when destroyed', function () {
-    let resolveKeySystemAccess!: (value: MediaKeySystemAccess) => void;
-    const keySystemAccessPromise = new Promise<MediaKeySystemAccess>(
-      (resolve) => {
-        resolveKeySystemAccess = resolve;
-      },
-    );
-    const createMediaKeysSpy = sinon.spy(() =>
-      Promise.resolve(new MediaKeysMock()),
-    );
-    const reqMediaKsAccessSpy = sinon.spy(() => keySystemAccessPromise);
-
-    setupEach({
-      emeEnabled: true,
-      requestMediaKeySystemAccessFunc: reqMediaKsAccessSpy,
-      drmSystems: {
-        'com.apple.fps': {},
-      },
-    });
-
-    const levelKey = getParsedLevelKey();
-
-    emeController.onManifestLoaded(Events.MANIFEST_LOADED, {
-      sessionKeys: [levelKey],
-    });
-
-    const keyFormatPromise = emeController.keyFormatPromise;
-    if (!keyFormatPromise) {
-      throw new Error('Expected pending key-system selection');
-    }
-
-    emeController.destroy();
-    const mediaKeySystemAccess: MediaKeySystemAccess = {
-      keySystem: KeySystems.FAIRPLAY,
-      createMediaKeys: createMediaKeysSpy,
-      getConfiguration: () => ({}),
-    };
-    resolveKeySystemAccess(mediaKeySystemAccess);
-
-    return keyFormatPromise.then(
-      () => {
-        throw new Error('Expected key-system selection to reject');
-      },
-      (error) => {
-        expect(error).to.be.instanceOf(Error);
-        expect(error.message).to.equal('invalid state');
-        expect(createMediaKeysSpy).not.to.have.been.called;
-      },
-    );
-  });
-
-  it('should handle unused session-key key-system selection rejections', function () {
-    let rejectKeySystemAccess!: (error: Error) => void;
-    const keySystemAccessPromise = new Promise<MediaKeySystemAccess>(
-      (resolve, reject) => {
-        rejectKeySystemAccess = reject;
-      },
-    );
-    let unhandledRejection: PromiseRejectionEvent | null = null;
-    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
-      unhandledRejection = event;
-      event.preventDefault();
-    };
-
-    self.addEventListener('unhandledrejection', onUnhandledRejection);
-
-    setupEach({
-      emeEnabled: true,
-      requestMediaKeySystemAccessFunc: () => keySystemAccessPromise,
-      drmSystems: {
-        'com.apple.fps': {},
-      },
-    });
-
-    emeController.onManifestLoaded(Events.MANIFEST_LOADED, {
-      sessionKeys: [getParsedLevelKey()],
-    });
-
-    const keyFormatPromise = emeController.keyFormatPromise;
-    if (!keyFormatPromise) {
-      throw new Error('Expected key-system selection promise');
-    }
-
-    rejectKeySystemAccess(new Error('key-system access failed'));
-
-    return new Promise<void>((resolve) => {
-      self.setTimeout(resolve, 0);
-    })
-      .then(() => {
-        expect(unhandledRejection).to.equal(null);
-        expect(emeController.hls.trigger).not.to.have.been.called;
-        return keyFormatPromise.then(
-          () => {
-            throw new Error('Expected key-system selection to reject');
+      .loadKey({
+        frag: {},
+        keyInfo: {
+          decryptdata: {
+            encrypted: true,
+            method: 'SAMPLE-AES',
+            uri: 'data://key-uri',
+            keyId: new Uint8Array(16),
           },
-          (error) => {
-            expect(error).to.be.instanceOf(Error);
-            expect(error.message).to.equal('key-system access failed');
-          },
-        );
-      })
-      .finally(() => {
-        self.removeEventListener('unhandledrejection', onUnhandledRejection);
+        },
+      } as any)
+      .catch((error) => {
+        // expected?
       });
+
+    expect(
+      emeController.keyIdToKeySessionPromise[
+        '00000000000000000000000000000000'
+      ],
+    ).to.be.a('Promise');
+    return emeController.keyIdToKeySessionPromise[
+      '00000000000000000000000000000000'
+    ]!.catch(() => {}).finally(() => {
+      expect(emeController.hls.trigger).to.have.been.calledOnce;
+      expect(emeController.hls.trigger.args[0][1].details).to.equal(
+        ErrorDetails.KEY_SYSTEM_SERVER_CERTIFICATE_REQUEST_FAILED,
+      );
+    });
   });
 
   it('should remove media property  when media is detached', function () {
@@ -723,17 +666,16 @@ describe('EMEController', function () {
       media: media as any as HTMLMediaElement,
     });
 
-    const keySession = new MediaKeySessionMock();
     const levelKey = getParsedLevelKey();
+    const keySession = new MediaKeySessionMock();
     const mockMediaKeySessionContext: MediaKeySessionContext = {
+      decryptdata: levelKey,
       keySystem: KeySystems.FAIRPLAY,
       mediaKeys: new MediaKeysMock(),
       mediaKeysSession: keySession,
-      keyRequests: {},
-      keyStatuses: {},
-      createdFor: { levelKey, reason: 'playlist-key' },
-      initialized: false,
     };
+    sinon.stub(keySession, 'remove');
+    sinon.stub(keySession, 'close');
 
     emeController.mediaKeySessions = [mockMediaKeySessionContext];
     emeController.destroy();
@@ -771,18 +713,16 @@ describe('EMEController', function () {
       media: media as any as HTMLMediaElement,
     });
 
-    const keySession = new MediaKeySessionMock();
     const levelKey = getParsedLevelKey();
+    const keySession = new MediaKeySessionMock();
     const mockMediaKeySessionContext: MediaKeySessionContext = {
+      decryptdata: levelKey,
       keySystem: KeySystems.FAIRPLAY,
       mediaKeys: new MediaKeysMock(),
       mediaKeysSession: keySession,
-      keyRequests: {},
-      keyStatuses: {},
-      createdFor: { levelKey, reason: 'playlist-key' },
-      initialized: false,
     };
-    const keySessionCloseSpy = sinon.spy(keySession, 'close');
+    sinon.stub(keySession, 'remove');
+    const keySessionCloseSpy = sinon.stub(keySession, 'close');
 
     emeController.mediaKeySessions = [mockMediaKeySessionContext];
     emeController.destroy();
@@ -831,18 +771,16 @@ describe('EMEController', function () {
       media: media as any as HTMLMediaElement,
     });
 
-    const keySession = new MediaKeySessionMock();
     const levelKey = getParsedLevelKey();
+    const keySession = new MediaKeySessionMock();
     const mockMediaKeySessionContext: MediaKeySessionContext = {
+      decryptdata: levelKey,
       keySystem: KeySystems.FAIRPLAY,
       mediaKeys: new MediaKeysMock(),
       mediaKeysSession: keySession,
-      keyRequests: {},
-      keyStatuses: {},
-      createdFor: { levelKey, reason: 'playlist-key' },
-      initialized: false,
     };
-    const keySessionCloseSpy = sinon.spy(keySession, 'close');
+    sinon.stub(keySession, 'remove');
+    const keySessionCloseSpy = sinon.stub(keySession, 'close');
 
     emeController.mediaKeySessions = [mockMediaKeySessionContext];
     emeController.destroy();
@@ -854,182 +792,6 @@ describe('EMEController', function () {
     return EMEController.CDMCleanupPromise.then(() => {
       expect(keySessionCloseSpy).callCount(1);
       expect(emeController.mediaKeySessions.length).to.equal(0);
-    });
-  });
-
-  describe('serialized key-session setup (#7796)', function () {
-    class DeferredMediaKeySessionMock extends MediaKeySessionMock {
-      generateRequest() {
-        this.emit('message', {
-          messageType: 'license-request',
-          message: new Uint8Array(0),
-        });
-        // Do not auto-publish key statuses — tests drive timing manually.
-        return Promise.resolve();
-      }
-
-      publishKeyStatus(keyId: Uint8Array<ArrayBuffer> = new Uint8Array(16)) {
-        this._keyStatuses.set(keyId, 'usable');
-        this.emit('keystatuseschange', {});
-      }
-    }
-
-    const drain = () =>
-      new Promise<void>((resolve) => self.setTimeout(() => resolve(), 0));
-
-    const buildKsAccessSpy = (sessions: DeferredMediaKeySessionMock[]) => {
-      const createSessionSpy = sinon.spy(() => {
-        const session = new DeferredMediaKeySessionMock();
-        sessions.push(session);
-        return session;
-      });
-      const reqMediaKsAccessSpy = sinon.spy(function () {
-        return Promise.resolve({
-          keySystem: 'com.apple.fps',
-          createMediaKeys: sinon.spy(() =>
-            Promise.resolve({
-              setServerCertificate: () => Promise.resolve(),
-              createSession: createSessionSpy,
-            }),
-          ),
-        });
-      });
-      return { reqMediaKsAccessSpy, createSessionSpy };
-    };
-
-    const respondToXhrEmpty = () => {
-      sinonFakeXMLHttpRequestStatic.onCreate = (
-        xhr: sinon.SinonFakeXMLHttpRequest,
-      ) => {
-        self.setTimeout(() => {
-          (xhr as any).response = new Uint8Array();
-          xhr.respond(200, {}, '');
-        }, 0);
-      };
-    };
-
-    it('blocks concurrent loadKey for the same URI on a single session', function () {
-      const sessions: DeferredMediaKeySessionMock[] = [];
-      const { reqMediaKsAccessSpy, createSessionSpy } =
-        buildKsAccessSpy(sessions);
-      setupEach({
-        emeEnabled: true,
-        drmSystems: { 'com.apple.fps': { licenseUrl: 'http://noop' } },
-        requestMediaKeySystemAccessFunc: reqMediaKsAccessSpy,
-      });
-      respondToXhrEmpty();
-      emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
-        media: media as any as HTMLMediaElement,
-      });
-
-      const levelKey = getParsedLevelKey();
-      const pA = emeController.loadKey(getEncryptedFrag(levelKey));
-      const pB = emeController.loadKey(getEncryptedFrag(levelKey));
-
-      return drain()
-        .then(() => {
-          expect(createSessionSpy).callCount(1);
-          sessions[0].publishKeyStatus();
-          return Promise.all([pA, pB]);
-        })
-        .then(() => {
-          expect(createSessionSpy).callCount(1);
-          expect(emeController.mediaKeySessions.length).to.equal(1);
-        });
-    });
-
-    it('creates distinct concurrent sessions for distinct URIs', function () {
-      const sessions: DeferredMediaKeySessionMock[] = [];
-      const { reqMediaKsAccessSpy, createSessionSpy } =
-        buildKsAccessSpy(sessions);
-      setupEach({
-        emeEnabled: true,
-        drmSystems: { 'com.apple.fps': { licenseUrl: 'http://noop' } },
-        requestMediaKeySystemAccessFunc: reqMediaKsAccessSpy,
-      });
-      respondToXhrEmpty();
-      emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
-        media: media as any as HTMLMediaElement,
-      });
-
-      // Distinct keyIds mirror real HLS where different key URIs map to
-      // different keys. Distinct URIs do not block each other — FPS in
-      // particular relies on parallel session setup.
-      const keyA = getParsedLevelKey('data://key-uri-A');
-      keyA.keyId = new Uint8Array(16).fill(0xa1);
-      const keyB = getParsedLevelKey('data://key-uri-B');
-      keyB.keyId = new Uint8Array(16).fill(0xb2);
-      const fragA = getEncryptedFrag(keyA);
-      const fragB = getEncryptedFrag(keyB);
-
-      const pA = emeController.loadKey(fragA);
-      const pB = emeController.loadKey(fragB);
-
-      return drain()
-        .then(() => {
-          // Distinct URIs run in parallel — each gets its own session.
-          expect(createSessionSpy).callCount(2);
-          sessions[0].publishKeyStatus(keyA.keyId!);
-          sessions[1].publishKeyStatus(keyB.keyId!);
-          return Promise.all([pA, pB]);
-        })
-        .then(() => {
-          expect(emeController.mediaKeySessions.length).to.equal(2);
-        });
-    });
-
-    it('does not orphan blocked callers when the first session setup fails', function () {
-      const sessions: DeferredMediaKeySessionMock[] = [];
-      const createSessionSpy = sinon.spy(() => {
-        const session = new DeferredMediaKeySessionMock();
-        if (sessions.length === 0) {
-          (session as any).generateRequest = () =>
-            Promise.reject(new Error('first session failed'));
-        }
-        sessions.push(session);
-        return session;
-      });
-      const reqMediaKsAccessSpy = sinon.spy(function () {
-        return Promise.resolve({
-          keySystem: 'com.apple.fps',
-          createMediaKeys: sinon.spy(() =>
-            Promise.resolve({
-              setServerCertificate: () => Promise.resolve(),
-              createSession: createSessionSpy,
-            }),
-          ),
-        });
-      });
-      setupEach({
-        emeEnabled: true,
-        drmSystems: { 'com.apple.fps': { licenseUrl: 'http://noop' } },
-        requestMediaKeySystemAccessFunc: reqMediaKsAccessSpy,
-      });
-      respondToXhrEmpty();
-      emeController.onMediaAttached(Events.MEDIA_ATTACHED, {
-        media: media as any as HTMLMediaElement,
-      });
-
-      const levelKey = getParsedLevelKey();
-      const pA = emeController
-        .loadKey(getEncryptedFrag(levelKey))
-        .catch(() => undefined);
-      const pB = emeController.loadKey(getEncryptedFrag(levelKey));
-
-      return drain()
-        .then(() => drain())
-        .then(() => {
-          // After A's failure, B should drive a fresh session creation.
-          expect(createSessionSpy.callCount).to.be.at.least(1);
-          if (sessions.length >= 2) {
-            sessions[1].publishKeyStatus();
-          }
-          return Promise.all([pA, pB]);
-        })
-        .then(() => {
-          expect(createSessionSpy.callCount).to.be.at.least(2);
-          expect(emeController.mediaKeySessions.length).to.equal(1);
-        });
     });
   });
 });

@@ -5,7 +5,6 @@ import {
 } from './interstitial-event';
 import { ErrorDetails, ErrorTypes } from '../errors';
 import { Events } from '../events';
-import { LoaderContextType } from '../types/loader';
 import type { InterstitialEvent } from './interstitial-event';
 import type Hls from '../hls';
 import type { ErrorData } from '../types/events';
@@ -17,7 +16,6 @@ import type {
   LoaderResponse,
   LoaderStats,
 } from '../types/loader';
-import type { NullableNetworkDetails } from '../types/network-details';
 
 export class AssetListLoader {
   private hls: Hls;
@@ -60,7 +58,6 @@ export class AssetListLoader {
     const Loader = config.loader;
     const loader = new Loader(config) as Loader<LoaderContext>;
     const context: LoaderContext = {
-      type: LoaderContextType.INTERSTITIAL_ASSET_LIST,
       responseType: 'json',
       url: url.href,
     };
@@ -77,7 +74,7 @@ export class AssetListLoader {
         response: LoaderResponse,
         stats: LoaderStats,
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
       ) => {
         const assetListResponse = response.data as AssetListJSON;
         const assets = assetListResponse?.ASSETS;
@@ -103,7 +100,7 @@ export class AssetListLoader {
       onError: (
         error: { code: number; text: string },
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
         stats: LoaderStats,
       ) => {
         const errorData = this.assignAssetListError(
@@ -121,7 +118,7 @@ export class AssetListLoader {
       onTimeout: (
         stats: LoaderStats,
         context: LoaderContext,
-        networkDetails: NullableNetworkDetails,
+        networkDetails: any,
       ) => {
         const errorData = this.assignAssetListError(
           interstitial,
@@ -147,7 +144,7 @@ export class AssetListLoader {
     error: Error,
     url: string,
     stats?: LoaderStats,
-    networkDetails?: NullableNetworkDetails,
+    networkDetails?: any,
   ): ErrorData {
     interstitial.error = error;
     return {

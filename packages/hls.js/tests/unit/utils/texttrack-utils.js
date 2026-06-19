@@ -1,5 +1,8 @@
-import { expect } from 'chai';
-import { removeCuesInRange } from '../../../src/utils/texttrack-utils';
+import {
+  sendAddTrackEvent,
+  clearCurrentCues,
+} from '../../../src/utils/texttrack-utils';
+import sinon from 'sinon';
 
 describe('text track utils', function () {
   const cues = [
@@ -26,14 +29,42 @@ describe('text track utils', function () {
     });
   });
 
+  describe('synthetic addtrack event', function () {
+    it('should have the provided track as data', function (done) {
+      const dispatchSpy = sinon.spy(video, 'dispatchEvent');
+      video.addEventListener('addtrack', function (e) {
+        expect(e.track).to.equal(track);
+        done();
+      });
+
+      sendAddTrackEvent(track, video);
+      expect(dispatchSpy.calledOnce).to.be.true;
+    });
+
+    it('should fallback to document.createEvent if window.Event constructor throws', function (done) {
+      const stub = sinon.stub(self, 'Event');
+      stub.throws();
+
+      const spy = sinon.spy(document, 'createEvent');
+
+      video.addEventListener('addtrack', function (e) {
+        expect(e.track).to.equal(track);
+        done();
+      });
+
+      sendAddTrackEvent(track, video);
+      expect(spy.calledOnce).to.be.true;
+    });
+  });
+
   describe('clear current cues', function () {
     it('should not fail with empty cue list', function () {
       const emptyTrack = video.addTextTrack('subtitles', 'empty');
-      expect(removeCuesInRange(emptyTrack, 0, 10)).to.not.throw;
+      expect(clearCurrentCues(emptyTrack)).to.not.throw;
     });
 
     it('should clear the cues from track', function () {
-      removeCuesInRange(track, 0, 10);
+      clearCurrentCues(track);
       expect(track.cues.length).to.equal(0);
     });
   });

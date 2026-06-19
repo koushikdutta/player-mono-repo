@@ -125,11 +125,9 @@ export default function PeriodStream(
           return;
         }
 
-        const streamCanceller = new TaskCanceller(
-          "PeriodStream: Adaptation choice " + bufferType,
-        );
+        const streamCanceller = new TaskCanceller();
         streamCanceller.linkToSignal(parentCancelSignal);
-        currentStreamCanceller?.cancel("PeriodStream: Adaptation update"); // Cancel previously created stream if one
+        currentStreamCanceller?.cancel(); // Cancel previously created stream if one
         currentStreamCanceller = streamCanceller;
 
         if (choice === null) {
@@ -194,7 +192,7 @@ export default function PeriodStream(
           (a) => a.id === choice.adaptationId,
         );
         if (adaptation === undefined) {
-          currentStreamCanceller.cancel("PeriodStream: Adaptation not found");
+          currentStreamCanceller.cancel();
           log.warn("Stream", "Unfound chosen Adaptation choice", {
             adaptationId: choice.adaptationId,
           });
@@ -334,7 +332,7 @@ export default function PeriodStream(
         if (err instanceof CancellationError) {
           return;
         }
-        currentStreamCanceller?.cancel("PeriodStream err");
+        currentStreamCanceller?.cancel();
         callbacks.error(err);
       });
     },
@@ -383,7 +381,7 @@ export default function PeriodStream(
           `${bufferType} Stream crashed. Aborting it.`,
           error instanceof Error ? error : "",
         );
-        segmentSinksStore.disposeSegmentSink(bufferType, "AdaptationStream err");
+        segmentSinksStore.disposeSegmentSink(bufferType);
 
         const formattedError = formatError(error, {
           defaultCode: "NONE",

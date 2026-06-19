@@ -33,40 +33,21 @@ Can be either:
 
 - **`"dash"` - for DASH contents.**
 
-  Note that to be able to play DASH contents:
-  - for the default "main thread" RxPlayer mode:
+  If you're using the [minimal build of the player](../Getting_Started/Minimal_Player.md),
+  you will need to add at least either one of the following features to be able to play
+  DASH contents:
+  - the `DASH` feature (rely on a generally-sufficient JavaScript parser)
 
-    If you rely on the default RxPlayer export (importing it through the `"rx-player"`
-    path), DASH playback is already included.
+  - the `DASH_WASM` feature (backed by a WebAssembly parser, more efficient when handling
+    very large MPDs). More information in the
+    [`DASH_WASM` feature documentation](./Miscellaneous/DASH_WASM_Parser.md).
 
-    If you're using the
-    [minimal build of the player](../Getting_Started/Minimal_Player.md), add the `DASH`
-    feature [through our usual feature mechanism](./RxPlayer_Features.md).
-
-  - For RxPlayer's ["multithread" mode](../Getting_Started/MultiThreading.md):
-
-    If you rely on our default worker file, The `DASH` feature is already included in it.
-
-    If you rely on an [importable worker](../Getting_Started/ImportableWorker.md), you
-    will need to add the `DASH` feature to it.
+  - or both (which will use the latter only when available)
 
 - **`"smooth"` - for Microsoft Smooth Streaming contents**
 
-  Note that to be able to play Smooth contents:
-  - for the default "main thread" RxPlayer mode:
-
-    If you rely on the default RxPlayer export (importing it through the `"rx-player"`
-    path), Smooth playback is already included.
-
-    If you're using the
-    [minimal build of the player](../Getting_Started/Minimal_Player.md), add the `SMOOTH`
-    feature [through our usual feature mechanism](./RxPlayer_Features.md).
-
-  - For RxPlayer's ["multithread" mode](../Getting_Started/MultiThreading.md):
-
-    You will need to rely on an
-    [importable worker](../Getting_Started/ImportableWorker.md), and add the `SMOOTH`
-    feature to it.
+  If you're using the [minimal build of the player](../Getting_Started/Minimal_Player.md),
+  you will need to add at least the `SMOOTH` feature to be able to play Smooth contents.
 
 - **`"directfile"` - for loading a video in _DirectFile_ mode, which allows to directly
   play media files** (example: `.mp4` or `.webm` files) without using a transport
@@ -86,32 +67,16 @@ Can be either:
 - `"metaplaylist"` for [MetaPlaylist](./Miscellaneous/MetaPlaylist.md) streams, which are
   a concatenation of multiple smooth and DASH contents
 
-  Note that to be able to play MetaPlaylist contents:
-  - for the default "main thread" RxPlayer mode:
+  You will need to add at least the
+  [`METAPLAYLIST` experimental feature](./RxPlayer_Features.md) to be able to play those
+  contents.
 
-    You will need to add the `METAPLAYLIST` experimental feature
-    [through our usual feature mechanism](./RxPlayer_Features.md).
-
-  - For RxPlayer's ["multithread" mode](../Getting_Started/MultiThreading.md):
-
-    You will need to rely on an
-    [importable worker](../Getting_Started/ImportableWorker.md), and add the
-    `METAPLAYLIST` feature to it.
-
-- `"local"` for [local manifests](./Miscellaneous/Local_Contents.md), which allows playing
+- `"local"` for [local manifests](./Miscellaneous/Local_Contents.md), which allows to play
   downloaded DASH, Smooth or MetaPlaylist contents (when offline for example).
 
-  Note that to be able to play "local" contents:
-  - for the default "main thread" RxPlayer mode:
-
-    You will need to add the `LOCAL_MANIFEST` experimental feature
-    [through our usual feature mechanism](./RxPlayer_Features.md).
-
-  - For RxPlayer's ["multithread" mode](../Getting_Started/MultiThreading.md):
-
-    You will need to rely on an
-    [importable worker](../Getting_Started/ImportableWorker.md), and add the
-    `LOCAL_MANIFEST` feature to it.
+  You will need to add at least the
+  [`LOCAL_MANIFEST` experimental feature](./RxPlayer_Features.md) to be able to play those
+  contents.
 
 Example:
 
@@ -252,7 +217,7 @@ More information on how the initial position is chosen can be found
 
 For dynamic contents, `startAt` could work not as expected:
 
-- Depending on the type of Manifest, it will be more or less precise to guess the current
+- Depending on the type of Manifest, it will be more or less precize to guess the current
   last position of the content. This will mostly affect the `fromLastPosition` option.
 
 - If the Manifest does not allow to go far enough in the past (not enough buffer,
@@ -515,7 +480,7 @@ contents if its request was done immediately before the `loadVideo` call.
 
 ### representationFilter
 
-_type_: `Function|string|Object|undefined`
+_type_: `Function|string|undefined`
 
 <div class="warning">
 This option has no effect in <i>DirectFile</i> mode (see <a href="#transport">
@@ -553,36 +518,65 @@ rxPlayer.loadVideo({
 });
 ```
 
-It can either be defined directly as a function - adapted when you don't initialize
-[multithreading](../Getting_Started/MultiThreading.md) capabilities - or as an object with
-at most the following values:
-
-- `fn` (`function|undefined`): Directly the function implementation, used for when the
-  content is loaded in main thread.
-
-  More info on that function's implementation can be found
-  [here](../api/Miscellaneous/plugins.md#representationfilter).
-
-  Can be `undefined` / not set, in which case we won't rely on a `representationFilter`
-  when loading in main thread.
-
-- `workerId` (`string|undefined`): The declared identifier for that `representationFilter`
-  function when the content is loaded in a `"multithreading"` mode. More information on
-  how to declare a `manifestLoader` implementation in a multithreading mode
-  [here](../Getting_Started/ImportableWorker.md).
-
-  Can be `undefined` / not set, in which case we won't rely on a `representationFilter`
-  when loading in `"multithreading"` mode.
-
 More information on it can be found
 [here](../api/Miscellaneous/plugins.md#representationfilter).
 
+#### Important considerations when in "multithread" mode
+
+Note that if you're running in the "multithread" mode, the `representationFilter` function
+might be run in a WebWorker environment and thus face several restrictions.
+
+- The function has to be defined as a string (note that defining a `representationFilter`
+  as a string also works in the regular "main" mode) which contains the function.
+
+  For example to filter only video Representation which are 1080p or lower, you should
+  write it completely under string form, like this:
+
+  ```js
+  `function (representation, context) {
+      if (context.trackType !== 'video') {
+        return true;
+      }
+      const height = representation.height;
+      return typeof height === 'number' ? height <= 1080 : true;
+    }`;
+  ```
+
+  To explain succintly how it works, the RxPlayer is then transforming it to a function
+  when in the right environment (WebWorker or main thread) by passing it through the
+  `Function` constructor (new Function(...)).
+
+  As the provided string will be executed, this option is sensible to attacks like
+  cross-site scripting. It is **VERY** important to either not rely on external (config,
+  user) input at all to produce that string, or if not possible to make sure that all
+  potential inputs will lead to expected behavior (an easy way of doing this for example
+  is too only allow inputed JS numbers, a whitelisted choice of properties etc.).
+
+- As you do not control the scope nor the realm in which it is run in, this function
+  should not use variables declared in its current outer scope, only on its declared
+  parameters. This also means that you should not rely on variables declared in things
+  like `window`.
+
+- It cannot access API that may not be available in a WebWorker or main thread
+  environment, as this function may run in one or the other. In particular this means: no
+  `document`, no `window`, no `localStorage`. Still note that many API are still available
+  in both environments: `JSON`, `Math`, `performance`, most JavaScript features...
+
+- It probably won't be transpiled by your building dependencies. This means that you
+  should refrain from using too new JS features that may not be supported natively by
+  targeted devices.
+
 ### segmentLoader
 
-_type_: `Function|Object|undefined`
+_type_: `Function|undefined`
 
 <div class="warning">
 This option has no effect in <i>DirectFile</i> mode (see <a href="#transport">
+transport option</a>)
+</div>
+
+<div class="warning">
+This option cannot be relied on in <i>Multithread</i> mode (see <a href="./Miscellaneous/MultiThreading.md">
 transport option</a>)
 </div>
 
@@ -597,33 +591,19 @@ rxPlayer.loadVideo({
 });
 ```
 
-It can either be defined directly as a function - adapted when you don't initialize
-[multithreading](../Getting_Started/MultiThreading.md) capabilities - or as an object with
-at most two values:
-
-- `fn` (`function|undefined`): Directly the function implementation, used for when the
-  content is loaded in main thread.
-
-  More info on the function's implementation can be found
-  [here](../api/Miscellaneous/plugins.md#segmentloader).
-
-  Can be `undefined` / not set, in which case we won't rely on a `segmentLoader` when
-  loading in main thread.
-
-- `workerId` (`string|undefined`): The declared identifier for that `segmentLoader`
-  function when the content is loaded in a `"multithreading"` mode. More information on
-  how to declare a `segmentLoader` implementation in a multithreading mode
-  [here](../Getting_Started/ImportableWorker.md).
-
-  Can be `undefined` / not set, in which case we won't rely on a `segmentLoader` when
-  loading in `"multithreading"` mode.
+More info on it can be found [here](../api/Miscellaneous/plugins.md#segmentloader).
 
 ### manifestLoader
 
-_type_: `Function|Object|undefined`
+_type_: `Function|undefined`
 
 <div class="warning">
 This option has no effect in <i>DirectFile</i> mode (see <a href="#transport">
+transport option</a>)
+</div>
+
+<div class="warning">
+This option cannot be relied on in <i>Multithread</i> mode (see <a href="./Miscellaneous/MultiThreading.md">
 transport option</a>)
 </div>
 
@@ -638,26 +618,7 @@ rxPlayer.loadVideo({
 });
 ```
 
-It can either be defined directly as a function - adapted when you don't initialize
-[multithreading](../Getting_Started/MultiThreading.md) capabilities - or as an object with
-at most two values:
-
-- `fn` (`function|undefined`): Directly the function implementation, used for when the
-  content is loaded in main thread.
-
-  More info on that function's implementation can be found
-  [here](../api/Miscellaneous/plugins.md#manifestloader).
-
-  Can be `undefined` / not set, in which case we won't rely on a `manifestLoader` when
-  loading in main thread.
-
-- `workerId` (`string|undefined`): The declared identifier for that `manifestLoader`
-  function when the content is loaded in a `"multithreading"` mode. More information on
-  how to declare a `manifestLoader` implementation in a multithreading mode
-  [here](../Getting_Started/ImportableWorker.md).
-
-  Can be `undefined` / not set, in which case we won't rely on a `manifestLoader` when
-  loading in `"multithreading"` mode.
+More info on it can be found [here](../api/Miscellaneous/plugins.md#manifestloader).
 
 ### onCodecSwitch
 
@@ -813,10 +774,10 @@ _type_: `Boolean|undefined`
 
 _defaults_: `false`
 
-Allows playing DASH low-latency contents (with Chunk-encoded and chunk-transferred CMAF
+Allow to play DASH low-latency contents (with Chunk-encoded and chunk-transferred CMAF
 segments) with a low latency efficiently.
 
-In the rare browsers that do not support the `fetch` API (like IE11 or the BlackBerry
+In the some rare browsers who do not support the `fetch` API (like IE11 or the BlackBerry
 browser), we might be more prone to rebuffering in that mode the first few seconds. If you
 want to have a better experience on those browsers, you might want to begin to play
 further from the live edge in those cases through the `startAt` option.
@@ -897,7 +858,7 @@ It can be set to the following values:
 
   Note that there is several requirements to be able to run on `"multithread"` mode and
   several limitations, they are all documentend
-  [in the MultiThreading documentation page](../Getting_Started/MultiThreading.md).
+  [in the MultiThreading documentation page](Miscellaneous/MultiThreading.md).
 
 - `"auto"`; the RxPlayer will select either of those modes based on features enabled and
   options used. Basically it will run in `"multithread"` mode if possible and the `"main"`
@@ -1050,7 +1011,7 @@ This value is also very useful for low-latency contents, as some of them do not 
 any server's time, relying on the client one instead.
 
 Note that there is a risk of us losing synchronization when leap seconds are
-added/subtracted to unix time. However we consider those situations rare enough (and the
+added/substracted to unix time. However we consider those situations rare enough (and the
 effect should be relatively weak) to let this as is for the moment. For a complete
 explanation, you can look at the
 [corresponding chapter of the low-latency documentation](./Miscellaneous/Low_Latency.md#note-about-time-synchronization).

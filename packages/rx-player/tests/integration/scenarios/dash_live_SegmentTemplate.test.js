@@ -3,9 +3,8 @@ import RxPlayer from "../../../dist/es2017";
 import {
   manifestInfos,
   noTimeShiftBufferDepthManifestInfos,
-} from "../../contents/static/DASH_dynamic_SegmentTemplate";
+} from "../../contents/DASH_dynamic_SegmentTemplate";
 import { checkAfterSleepWithBackoff } from "../../utils/checkAfterSleepWithBackoff.js";
-import sleep from "../../utils/sleep.js";
 
 describe("DASH live content (SegmentTemplate)", function () {
   let player;
@@ -42,7 +41,6 @@ describe("DASH live content (SegmentTemplate)", function () {
         },
       },
     });
-    await sleep(0);
 
     expect(manifestLoaderCalledTimes).to.equal(1);
     expect(player.getPlayerState()).to.equal("LOADING");
@@ -282,7 +280,6 @@ describe("DASH live content without timeShiftBufferDepth (SegmentTemplate)", fun
         },
       },
     });
-    await sleep(0);
 
     expect(manifestLoaderCalledTimes).to.equal(1);
     expect(player.getPlayerState()).to.equal("LOADING");

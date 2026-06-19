@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import { hlsDefaultConfig, mergeConfig } from '../../../src/config';
@@ -10,25 +10,25 @@ import { LoadStats } from '../../../src/loader/load-stats';
 import { PlaylistLevelType } from '../../../src/types/loader';
 import { logger } from '../../../src/utils/logger';
 import { MockXhr } from '../../mocks/loader.mock';
-import type { MediaFragment } from '../../../src/loader/fragment';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 describe('FragmentLoader tests', function () {
   let fragmentLoader: FragmentLoader;
-  let frag: MediaFragment;
-  let levelDetails: LevelDetails;
+  let frag;
+  let levelDetails;
   let response;
   let context;
-  let stats: LoadStats;
+  let stats;
   let networkDetails;
 
   beforeEach(function () {
     fragmentLoader = new FragmentLoader(
       mergeConfig(hlsDefaultConfig, { loader: MockXhr }, logger),
     );
-    frag = new Fragment(PlaylistLevelType.MAIN, '') as MediaFragment;
-    frag.relurl = 'foo';
+    frag = new Fragment(PlaylistLevelType.MAIN, '');
+    frag.url = 'foo';
     levelDetails = new LevelDetails('');
     levelDetails.fragments.push(frag);
     response = {};
@@ -47,7 +47,7 @@ describe('FragmentLoader tests', function () {
       const onProgress = sinon.spy();
       const fragmentLoaderPrivates = fragmentLoader as any;
       fragmentLoader
-        .load(frag, false, onProgress)
+        .load(frag, onProgress)
         .then((data) => {
           expect(data).to.deep.equal({
             frag,
@@ -89,9 +89,9 @@ describe('FragmentLoader tests', function () {
 
   it('should reject with a LoadError if the fragment does not have a url', function () {
     return new Promise<void>((resolve, reject) => {
-      frag.relurl = undefined;
+      frag.url = null;
       fragmentLoader
-        .load(frag)
+        .load(frag, levelDetails)
         .then(() => {
           reject(new Error('Fragment loader should not have resolved'));
         })
@@ -105,7 +105,7 @@ describe('FragmentLoader tests', function () {
     const fragmentLoaderPrivates = fragmentLoader as any;
     return new Promise<LoadError>((resolve, reject) => {
       fragmentLoader
-        .load(frag)
+        .load(frag, levelDetails)
         .then(() => {
           reject(new Error('Fragment loader should not have resolved'));
         })
@@ -140,111 +140,11 @@ describe('FragmentLoader tests', function () {
     });
   });
 
-  it('buffers progress callbacks until progressGate resolves', function () {
-    response = { data: new Uint8Array(4) };
-    const onProgress = sinon.spy();
-    let resolveGate: () => void;
-    const progressGate = new Promise<void>((res) => {
-      resolveGate = res;
-    });
-    const fragmentLoaderPrivates = fragmentLoader as any;
-    const chunk1 = new ArrayBuffer(4);
-    const chunk2 = new ArrayBuffer(8);
-
-    const loadPromise = fragmentLoader.load(
-      frag,
-      false,
-      onProgress,
-      progressGate,
-    );
-
-    fragmentLoaderPrivates.loader.callbacks.onProgress(
-      stats,
-      context,
-      chunk1,
-      networkDetails,
-    );
-    fragmentLoaderPrivates.loader.callbacks.onProgress(
-      stats,
-      context,
-      chunk2,
-      networkDetails,
-    );
-    expect(onProgress).to.not.have.been.called;
-
-    resolveGate!();
-
-    return Promise.resolve()
-      .then(() => {
-        expect(onProgress).to.have.been.calledTwice;
-        expect(onProgress.firstCall).to.have.been.calledWith({
-          frag,
-          part: null,
-          payload: chunk1,
-          networkDetails,
-        });
-        expect(onProgress.secondCall).to.have.been.calledWith({
-          frag,
-          part: null,
-          payload: chunk2,
-          networkDetails,
-        });
-        fragmentLoaderPrivates.loader.callbacks.onSuccess(
-          response,
-          stats,
-          context,
-          networkDetails,
-        );
-      })
-      .then(() => loadPromise)
-      .then((data) => {
-        expect(data.payload).to.equal(response.data);
-      });
-  });
-
-  it('forwards progress callbacks immediately after progressGate resolves', function () {
-    response = { data: new Uint8Array(4) };
-    const onProgress = sinon.spy();
-    const progressGate = Promise.resolve();
-    const fragmentLoaderPrivates = fragmentLoader as any;
-    const chunk = new ArrayBuffer(4);
-
-    const loadPromise = fragmentLoader.load(
-      frag,
-      false,
-      onProgress,
-      progressGate,
-    );
-
-    return progressGate
-      .then(() => {
-        fragmentLoaderPrivates.loader.callbacks.onProgress(
-          stats,
-          context,
-          chunk,
-          networkDetails,
-        );
-        expect(onProgress).to.have.been.calledOnceWith({
-          frag,
-          part: null,
-          payload: chunk,
-          networkDetails,
-        });
-        fragmentLoaderPrivates.loader.callbacks.onSuccess(
-          response,
-          stats,
-          context,
-          networkDetails,
-        );
-      })
-      .then(() => loadPromise);
-  });
-
   it('handles fragment load timeouts', function () {
     const fragmentLoaderPrivates = fragmentLoader as any;
     return new Promise<LoadError>((resolve, reject) => {
       fragmentLoader
-        .load(frag)
+        .load(frag, levelDetails)
         .then(() => {
           reject(new Error('Fragment loader should not have resolved'));
         })

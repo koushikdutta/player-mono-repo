@@ -19,7 +19,7 @@ export function addSegmentIntegrityChecks<T>(
 ): ISegmentLoader<T> {
   return (url, context, loaderOptions, initialCancelSignal, callbacks) => {
     return new Promise((resolve, reject) => {
-      const requestCanceller = new TaskCanceller("Segment integrity checks");
+      const requestCanceller = new TaskCanceller();
       const unlinkCanceller = requestCanceller.linkToSignal(initialCancelSignal);
       requestCanceller.signal.register(reject);
 
@@ -34,7 +34,7 @@ export function addSegmentIntegrityChecks<T>(
             cleanUpCancellers();
 
             // Cancel the request
-            requestCanceller.cancel("Integrity check failed");
+            requestCanceller.cancel();
 
             // Reject with thrown error
             reject(err);

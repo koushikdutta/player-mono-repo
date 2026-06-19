@@ -15,7 +15,6 @@
  */
 
 import isNonEmptyString from "../../../utils/is_non_empty_string";
-import type { ITNode } from "../../../utils/xml-parser";
 
 interface IHSSManifestSegment {
   start: number;
@@ -25,18 +24,13 @@ interface IHSSManifestSegment {
 
 /**
  * Parse C nodes to build index timeline.
- * @param {Object} nodes
+ * @param {Element} nodes
  */
-export default function parseCNodes(
-  nodes: Array<ITNode | string>,
-): IHSSManifestSegment[] {
+export default function parseCNodes(nodes: Element[]): IHSSManifestSegment[] {
   return nodes.reduce<IHSSManifestSegment[]>((timeline, node, i) => {
-    if (typeof node === "string") {
-      return timeline;
-    }
-    const dAttr = node.attributes.d ?? null;
-    const tAttr = node.attributes.t ?? null;
-    const rAttr = node.attributes.r ?? null;
+    const dAttr = node.getAttribute("d");
+    const tAttr = node.getAttribute("t");
+    const rAttr = node.getAttribute("r");
 
     const repeatCount = rAttr !== null ? +rAttr - 1 : 0;
     let start = tAttr !== null ? +tAttr : undefined;
@@ -56,14 +50,9 @@ export default function parseCNodes(
       }
     }
     if (duration === undefined || isNaN(duration)) {
-      let nextNodeIdx = i;
-      let nextNodeElt: ITNode | undefined | string;
-      do {
-        nextNodeIdx++;
-        nextNodeElt = nodes[nextNodeIdx];
-      } while (nextNodeElt !== undefined && typeof nextNodeElt === "string");
-      if (nextNodeElt !== undefined) {
-        const nextTAttr = nextNodeElt.attributes.t ?? null;
+      const nextNode = nodes[i + 1];
+      if (nextNode !== undefined) {
+        const nextTAttr = nextNode.getAttribute("t");
         const nextStart = isNonEmptyString(nextTAttr) ? +nextTAttr : null;
         if (nextStart === null) {
           throw new Error("Can't build index timeline from Smooth Manifest.");

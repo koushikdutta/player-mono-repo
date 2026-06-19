@@ -21,7 +21,9 @@ class SampleAesDecrypter {
 
   constructor(observer: HlsEventEmitter, config: HlsConfig, keyData: KeyData) {
     this.keyData = keyData;
-    this.decrypter = new Decrypter(config, true);
+    this.decrypter = new Decrypter(config, {
+      removePKCS7Padding: false,
+    });
   }
 
   decryptBuffer(encryptedData: Uint8Array | ArrayBuffer): Promise<ArrayBuffer> {

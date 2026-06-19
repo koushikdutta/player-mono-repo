@@ -1,4 +1,4 @@
-# Creating an RxPlayer
+# Creating a RxPlayer
 
 ## Instantiation
 

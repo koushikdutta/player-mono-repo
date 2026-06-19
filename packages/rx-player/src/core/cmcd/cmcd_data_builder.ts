@@ -133,8 +133,8 @@ export default class CmcdDataBuilder {
   public startMonitoringPlayback(
     playbackObserver: IReadOnlyPlaybackObserver<ICmcdDataBuilderPlaybackObservation>,
   ): void {
-    this._canceller?.cancel("CmcdDataBuilder start");
-    this._canceller = new TaskCanceller("CMCD monitoring");
+    this._canceller?.cancel();
+    this._canceller = new TaskCanceller();
     this._playbackObserver = playbackObserver;
     playbackObserver.listen(
       (obs) => {
@@ -151,7 +151,7 @@ export default class CmcdDataBuilder {
    * `stopMonitoringPlayback` call.
    */
   public stopMonitoringPlayback(): void {
-    this._canceller?.cancel("CmcdDataBuilder stop");
+    this._canceller?.cancel();
     this._canceller = null;
     this._playbackObserver = null;
   }
@@ -186,10 +186,7 @@ export default class CmcdDataBuilder {
 
     const lastObservation = this._playbackObserver?.getReference().getValue();
     props.pr =
-      lastObservation === undefined ||
-      !isFinite(lastObservation.speed) ||
-      lastObservation.speed < 0 ||
-      lastObservation.speed === 1
+      lastObservation === undefined || lastObservation.speed === 1
         ? undefined
         : lastObservation.speed;
     if (lastObservation !== undefined) {
@@ -303,10 +300,7 @@ export default class CmcdDataBuilder {
     }
 
     const precizeDeadlineMs =
-      precizeBufferLengthMs === undefined ||
-      lastObservation === undefined ||
-      !isFinite(lastObservation.speed) ||
-      lastObservation.speed <= 0
+      precizeBufferLengthMs === undefined || lastObservation === undefined
         ? undefined
         : precizeBufferLengthMs / lastObservation.speed;
 
@@ -402,8 +396,8 @@ export default class CmcdDataBuilder {
     ): void => {
       const val = props[prop];
       if (val !== undefined) {
-        const formatted = `"${val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-        const toAdd = `${prop}=${formatted},`;
+        const formatted = `"${val.replace("\\", "\\\\").replace('"', '\\"')}"`;
+        const toAdd = `prop=${formatted},`;
         addPayload(toAdd, headerName);
       }
     };
@@ -414,7 +408,7 @@ export default class CmcdDataBuilder {
     ): void => {
       const val = props[prop];
       if (val !== undefined) {
-        const toAdd = `${prop}=${val},`;
+        const toAdd = `prop=${val},`;
         addPayload(toAdd, headerName);
       }
     };

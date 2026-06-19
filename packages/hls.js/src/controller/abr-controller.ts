@@ -1,8 +1,6 @@
 import { ErrorDetails } from '../errors';
 import { Events } from '../events';
-import { type Fragment, fragmentsAreEqual } from '../loader/fragment';
 import { PlaylistLevelType } from '../types/loader';
-import { isPenaltyExpired } from '../utils/error-helper';
 import EwmaBandWidthEstimator from '../utils/ewma-bandwidth-estimator';
 import { Logger } from '../utils/logger';
 import {
@@ -19,6 +17,7 @@ import {
 } from '../utils/rendition-helper';
 import { stringify } from '../utils/safe-json-stringify';
 import type Hls from '../hls';
+import type { Fragment } from '../loader/fragment';
 import type { Part } from '../loader/fragment';
 import type { AbrComponentAPI } from '../types/component-api';
 import type {
@@ -38,7 +37,6 @@ class AbrController extends Logger implements AbrComponentAPI {
   private lastLevelLoadSec: number = 0;
   private lastLoadedFragLevel: number = -1;
   private firstSelection: number = -1;
-  private firstAutoFloor: number = -1;
   private _nextAutoLevel: number = -1;
   private nextAutoLevelKey: string = '';
   private audioTracksByGroup: AudioTracksByGroup | null = null;
@@ -123,7 +121,6 @@ class AbrController extends Logger implements AbrComponentAPI {
   ) {
     this.lastLoadedFragLevel = -1;
     this.firstSelection = -1;
-    this.firstAutoFloor = -1;
     this.lastLevelLoadSec = 0;
     this.supportedCache = {};
     this.fragCurrent = this.partCurrent = null;
@@ -180,7 +177,12 @@ class AbrController extends Logger implements AbrComponentAPI {
       case ErrorDetails.FRAG_LOAD_TIMEOUT: {
         const frag = data.frag;
         const { fragCurrent, partCurrent: part } = this;
-        if (frag && fragmentsAreEqual(frag, fragCurrent)) {
+        if (
+          frag &&
+          fragCurrent &&
+          frag.sn === fragCurrent.sn &&
+          frag.level === fragCurrent.level
+        ) {
           const now = performance.now();
           const stats: LoaderStats = part ? part.stats : frag.stats;
           const timeLoading = now - stats.loading.start;
@@ -328,8 +330,8 @@ class AbrController extends Logger implements AbrComponentAPI {
 
     const bwe = loadRate ? loadRate * 8 : bwEstimate;
     const live =
-      (levelLoaded?.details || hls.latestLevelDetails)?.live === true;
-    const abrBandWidthUpFactor = hls.config.abrBandWidthUpFactor;
+      (levelLoaded?.details || this.hls.latestLevelDetails)?.live === true;
+    const abrBandWidthUpFactor = this.hls.config.abrBandWidthUpFactor;
     let fragLevelNextLoadedDelay: number = Number.POSITIVE_INFINITY;
     let nextLoadLevel: number;
     // Iterate through lower level and try to find the largest one that avoids rebuffering
@@ -377,7 +379,6 @@ class AbrController extends Logger implements AbrComponentAPI {
     }
     const nextLoadLevelBitrate = levels[nextLoadLevel].maxBitrate;
     if (this.getBwEstimate() * abrBandWidthUpFactor > nextLoadLevelBitrate) {
-      this.firstAutoFloor = Math.min(nextLoadLevel, hls.firstLevel);
       this.resetEstimator(nextLoadLevelBitrate);
     }
     const bestSwitchLevel = this.findBestLevel(
@@ -441,10 +442,6 @@ class AbrController extends Logger implements AbrComponentAPI {
             lowestSwitchLevel = minAutoLevel;
           }
           this.hls.nextLoadLevel = this.hls.nextAutoLevel = lowestSwitchLevel;
-          this.firstAutoFloor = Math.min(
-            lowestSwitchLevel,
-            this.hls.firstLevel,
-          );
           this.resetEstimator(this.hls.levels[lowestSwitchLevel].bitrate);
         }
       }
@@ -461,8 +458,10 @@ class AbrController extends Logger implements AbrComponentAPI {
     hls.trigger(Events.FRAG_LOAD_EMERGENCY_ABORTED, { frag, part, stats });
   };
 
-  protected onFragLoaded(event: Events.FRAG_LOADED, data: FragLoadedData) {
-    const { frag, part } = data;
+  protected onFragLoaded(
+    event: Events.FRAG_LOADED,
+    { frag, part }: FragLoadedData,
+  ) {
     const stats = part ? part.stats : frag.stats;
     if (frag.type === PlaylistLevelType.MAIN) {
       this.bwEstimator.sampleTTFB(stats.loading.first - stats.loading.start);
@@ -533,9 +532,6 @@ class AbrController extends Logger implements AbrComponentAPI {
       this.bitrateTestDelay = processingMs / 1000;
     } else {
       this.bitrateTestDelay = 0;
-      if (this.firstAutoFloor > -1 && this.bwEstimator.canEstimate()) {
-        this.firstAutoFloor = -1;
-      }
     }
   }
 
@@ -568,13 +564,7 @@ class AbrController extends Logger implements AbrComponentAPI {
       return abrAutoLevel;
     }
     const firstLevel = this.hls.firstLevel;
-    const firstAutoFloor =
-      this.firstAutoFloor === -1 ? Infinity : this.firstAutoFloor;
-    const clamped = Math.min(
-      Math.max(firstLevel, minAutoLevel),
-      maxAutoLevel,
-      firstAutoFloor,
-    );
+    const clamped = Math.min(Math.max(firstLevel, minAutoLevel), maxAutoLevel);
     this.warn(
       `Could not find best starting auto level. Defaulting to first in playlist ${firstLevel} clamped to ${clamped}`,
     );
@@ -952,16 +942,15 @@ class AbrController extends Logger implements AbrComponentAPI {
         ttfbEstimateSec,
         adjustedbw,
         bitrate * avgDuration,
-        !levelDetails || levelDetails.live,
+        levelDetails === undefined,
       );
 
       const canSwitchWithinTolerance =
         // if adjusted bw is greater than level bitrate AND
         adjustedbw >= bitrate &&
-        // no level change, new level has no error history or penalty expired because error happened a while ago
+        // no level change, or new level has no error history
         (i === lastLoadedFragLevel ||
-          (levelInfo.loadError === 0 && levelInfo.fragmentError === 0) ||
-          isPenaltyExpired(levelInfo, this.hls.config.errorPenaltyExpireMs)) &&
+          (levelInfo.loadError === 0 && levelInfo.fragmentError === 0)) &&
         // fragment fetchDuration unknown OR live stream OR fragment fetchDuration less than max allowed fetch duration, then this level matches
         // we don't account for max Fetch Duration for live streams, this is to avoid switching down when near the edge of live sliding window ...
         // special case to support startLevel = -1 (bitrateTest) on live streams : in that case we should not exit loop so that findBestLevel will return -1

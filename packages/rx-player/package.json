@@ -1,7 +1,7 @@
 {
   "name": "rx-player",
   "author": "Canal+",
-  "version": "4.4.1",
+  "version": "4.4.0",
   "description": "Canal+ HTML5 Video Player",
   "main": "./dist/commonjs/index.js",
   "module": "./dist/es2017/index.js",
@@ -46,16 +46,6 @@
       "import": "./dist/es2017/experimental/tools/*/index.js",
       "require": "./dist/commonjs/experimental/tools/*/index.js",
       "default": "./dist/es2017/experimental/tools/*/index.js"
-    },
-    "./experimental/worker": {
-      "import": "./dist/es2017/importable_worker.js",
-      "require": "./dist/commonjs/importable_worker.js",
-      "default": "./dist/es2017/importable_worker.js"
-    },
-    "./experimental/worker/features": {
-      "import": "./dist/es2017/experimental/features/worker/index.js",
-      "require": "./dist/commonjs/experimental/features/worker/index.js",
-      "default": "./dist/es2017/experimental/features/worker/index.js"
     },
     "./features": {
       "import": "./dist/es2017/features/list/index.js",
@@ -114,12 +104,6 @@
       "experimental/tools/*": [
         "./dist/es2017/experimental/tools/*/index.d.ts"
       ],
-      "experimental/worker": [
-        "./dist/es2017/importable_worker.d.ts"
-      ],
-      "experimental/worker/features": [
-        "./dist/es2017/experimental/features/worker/index.d.ts"
-      ],
       "features": [
         "./dist/es2017/features/list/index.d.ts"
       ],
@@ -168,23 +152,27 @@
     "bundle": "node ./scripts/run_bundler.mjs src/index.ts --production-mode --globals --name \"RxPlayer default bundle\" -o dist/rx-player.js",
     "bundle:min": "node ./scripts/run_bundler.mjs src/index.ts --production-mode --globals --name \"RxPlayer minified bundle\" -o dist/rx-player.min.js --minify",
     "certificate": "bash ./scripts/generate_certificate.sh",
-    "check": "npm run types && npm run lint && npm run types:unit_tests",
-    "check:all": "npm run types:all && npm run lint:all",
-    "check:demo": "npm run types:demo && npm run lint:demo",
-    "clean": "node ./scripts/utils/remove_dir.mjs dist",
+    "check": "npm run check:types && npm run lint && npm run check:types:unit_tests",
+    "check:all": "npm run check:types && npm run lint && npm run lint:demo && npm run lint:tests && npm run lint:scripts",
+    "check:demo": "npm run check:demo:types && npm run lint:demo",
+    "check:demo:types": "tsc --noEmit --project demo/",
+    "clean:build": "node ./scripts/utils/remove_dir.mjs dist",
+    "check:types": "tsc --noEmit --project .",
+    "check:types:unit_tests": "tsc --noEmit --project ./tsconfig.unit-tests.json",
+    "check:types:watch": "tsc --noEmit --watch --project .",
     "demo": "node ./scripts/build_demo.mjs --production-mode",
     "doc": "readme.doc --clean --input doc/ --output doc/generated -p \"$(cat VERSION)\"",
-    "fmt": "npm run fmt:prettier && npm run fmt:rust",
     "fmt:prettier": "prettier --write .",
     "fmt:prettier:check": "prettier . --check",
     "fmt:rust": "cd ./src/parsers/manifest/dash/wasm-parser && cargo fmt",
     "fmt:rust:check": "cd ./src/parsers/manifest/dash/wasm-parser && cargo fmt --check",
-    "lint": "eslint -c eslint.config.mjs src",
-    "lint:all": "eslint -c eslint.config.mjs",
-    "lint:demo": "eslint -c eslint.config.mjs demo",
-    "lint:scripts": "eslint -c eslint.config.mjs scripts",
-    "lint:tests": "eslint -c eslint.config.mjs tests",
+    "lint": "eslint src -c eslint.config.mjs",
+    "lint:all": "npm run lint && npm run lint:demo && npm run lint:scripts && npm run lint:tests",
+    "lint:demo": "eslint -c demo/eslint.config.mjs demo/scripts",
+    "lint:scripts": "eslint -c scripts/eslint.config.mjs --ext .js --ext .mjs --ext .cjs scripts",
+    "lint:tests": "eslint -c tests/eslint.config.mjs tests",
     "list": "node scripts/list-npm-scripts.mjs",
+    "prepublishOnly": "bash ./scripts/make_all_builds.sh",
     "releases:changelog": "node ./scripts/update_changelog.mjs",
     "releases:demo": "bash ./scripts/update_gh-pages_demo.sh",
     "releases:dev": "bash ./scripts/make-dev-releases.sh",
@@ -198,16 +186,11 @@
     "test:integration:edge:watch": "npm run --silent test:integration:notice && cross-env BROWSER_CONFIG=edge vitest watch tests/integration/scenarios",
     "test:integration:firefox": "npm run --silent test:integration:notice && cross-env BROWSER_CONFIG=firefox vitest run tests/integration/scenarios",
     "test:integration:firefox:watch": "npm run --silent test:integration:notice && cross-env BROWSER_CONFIG=firefox vitest watch tests/integration/scenarios",
-    "test:integration:notice": "echo \"~~~ ⚠️ NOTICE ⚠️\n~~~ Tests have two dependencies: a local RxPlayer build and ffmpeg.\n~~~ Make sure you:\n~~~ 1.  Have an ffmpeg executable in your path and,\n~~~ 2.  You built an up-to-date RxPlayer through the \\`build\\` npm script.\n\"",
-    "test:memory": "npm run --silent test:integration:notice && cross-env BROWSER_CONFIG=chrome vitest run tests/memory",
-    "test:memory:chrome:watch": "npm run --silent test:integration:notice && cross-env BROWSER_CONFIG=chrome vitest watch tests/memory",
-    "test:performance": "node ./tests/performance/run.mjs",
+    "test:integration:notice": "echo \"~~~ ⚠️ NOTICE ⚠️\n~~~ Integration tests rely on the RxPlayer build.\n~~~ Make sure you called the \\`build\\` script succesfully first.\n\"",
+    "test:memory": "cross-env BROWSER_CONFIG=chrome vitest run tests/memory",
+    "test:memory:chrome:watch": "cross-env BROWSER_CONFIG=chrome vitest watch tests/memory",
     "test:unit": "vitest --config vitest.config.unit.mjs",
-    "types": "tsc --noEmit --project .",
-    "types:all": "npm run types && npm run types:demo && npm run types:unit_tests && npm run types:scripts",
-    "types:demo": "tsc --noEmit --project demo/",
-    "types:scripts": "tsc --project ./scripts",
-    "types:unit_tests": "tsc --noEmit --project ./tsconfig.unit-tests.json",
+    "test:unit:watch": "vitest --config vitest.config.unit.mjs --watch",
     "update-version": "bash ./scripts/update-version-number.sh"
   },
   "repository": {
@@ -217,31 +200,32 @@
   "devDependencies": {
     "@canalplus/readme.doc": "0.6.0",
     "@eslint/js": "^9.33.0",
-    "@types/react": "19.2.16",
-    "@types/react-dom": "19.2.3",
+    "@types/react": "19.1.10",
+    "@types/react-dom": "19.1.7",
     "@typescript-eslint/eslint-plugin": "^8.40.0",
     "@typescript-eslint/parser": "^8.40.0",
-    "@vitest/browser-webdriverio": "^4.1.8",
-    "core-js": "3.49.0",
-    "cross-env": "^10.1.0",
-    "esbuild": "0.28.1",
+    "@vitest/browser": "^3.2.4",
+    "core-js": "3.45.0",
+    "cross-env": "^10.0.0",
+    "esbuild": "0.25.9",
     "eslint": "9.33.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-ban": "2.0.0",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-jsdoc": "54.1.0",
     "eslint-plugin-react": "7.37.5",
-    "github-buttons": "2.32.0",
+    "github-buttons": "2.29.1",
     "html-entities": "2.6.0",
-    "jsdom": "^29.1.1",
-    "prettier": "^3.8.3",
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
+    "jsdom": "^26.1.0",
+    "prettier": "^3.6.2",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
     "regenerator-runtime": "0.14.1",
-    "semver": "7.8.1",
+    "semver": "7.7.2",
     "typescript": "5.9.2",
     "typescript-eslint": "^8.40.0",
-    "vitest": "^4.1.8"
+    "vitest": "3.2.4",
+    "webdriverio": "^9.19.1"
   },
   "scripts-list": {
     " INFO ": "---- This field is read by the `list` npm script and allows to guide you through the RxPlayer's npm scripts ----",
@@ -249,24 +233,25 @@
       "start": "Build the demo with the non-minified RxPlayer and serve it on a local server. Re-build on file updates.\nUse `--help` option (`-- --help` when using `npm run`) to list options.",
       "demo": "Build the demo in demo/bundle.js.\nUse `--help` option (`-- --help` when using `npm run`) to list options.",
       "check:demo": "Check the validity of the demo directory by running the type checker and linter on it",
-      "types:demo": "Check TypeScript types in demo files",
-      "types:scripts": "Check types in scripts/",
+      "check:demo:types": "Check TypeScript types in demo files",
       "lint:demo": "Run linter on demo files",
       "certificate": "Generate a certificate to be able to use HTTPS locally for the demo pages (`npm run start` will then listen to HTTPS requests through a communicated port)",
       "releases:demo": "Publish current demo as the GitHub's pages new demo page (\"stable\" branch only)"
     },
     "Type-check, format, or lint the current code": {
       "check": "Check the validity of the src directory by running the type checker and linter on it",
-      "check:all": "Check the validity of the whole project by running linters and type checkers on all directories",
+      "check:all": "Check the validity of the whole project by running linters and type checkers on all project directories",
       "fmt:prettier": "Automatically format JavaScript, TypeScript, JSON, XML, HTML, YML and Markdown files",
       "fmt:prettier:check": "Check that JavaScript, TypeScript, JSON, XML, HTML, YML and Markdown files are well-formatted",
       "fmt:rust": "Automatically format Rust files",
       "fmt:rust:check": "Check that Rust files are well-formatted",
-      "types": "Check TypeScript typings in src",
-      "types:all": "Check TypeScript typings in all RxPlayer files: src and demo",
-      "types -- -w": "Check TypeScript typings in src and restart at each time file update",
-      "lint": "Lint RxPlayer files in src",
-      "lint:all": "Lint all RxPlayer files, including scripts, demo, integration tests etc."
+      "check:types": "Check TypeScript typings in src",
+      "check:types:watch": "Check TypeScript typings in src each time files change",
+      "lint": "Lint rx-player source files",
+      "lint:all": "Lint all RxPlayer JS files, including scripts, demo, integration tests etc.",
+      "lint:demo": "Lint demo source files",
+      "lint:scripts": "Lint our JS scripts in the scripts/ directory",
+      "lint:tests": "Lint integration tests source files"
     },
     "Run tests": {
       "Integration tests (test the whole API, call the `build` script BEFORE running them)": {
@@ -280,21 +265,17 @@
       },
       "Unit tests (test particular functions)": {
         "test:unit": "Launch unit tests",
-        "test:unit -- --watch": "Launch unit tests and restart them each one of its file changes"
+        "test:unit:watch": "Launch unit tests and restart them each one of its file changes"
       },
-      "Memory tests (test memory usage to avoid memory leaks, call the `build` script BEFORE running them)": {
+      "Memory tests (test memory usage to avoid memory leaks)": {
         "test:memory": "Launch memory tests",
         "test:memory:chrome:watch": "Launch memory tests in Chrome each times the files update"
-      },
-      "Performance tests (test against performance regressions on some key scenarios)": {
-        "test:performance": "Launch performance tests on a Chrome browser",
-        "test:performance:firefox": "Launch performance tests on a Firefox browser"
       }
     },
     "Build the player or one of its sub-parts": {
       "Regular builds (used by JS bundlers)": {
-        "build": "Build the RxPlayer code in release mode. Use `--help` option (`-- --help` when using `npm run`) to list options.",
-        "build -- --dev-mode": "Build the RxPlayer code in development mode (more runtime checks, non-minified worker)"
+        "build": "Build the rx-player code in release mode. Use `--help` option (`-- --help` when using `npm run`) to list options.",
+        "build -- --dev-mode": "Build the rx-player code in development mode (more runtime checks, non-minified worker)"
       },
       "Legacy bundle builds (single-file bundles exporting to window.RxPlayer)": {
         "bundle": "Build the player in dist/rx-player.js. Use `--help` option (`-- --help` when using `npm run`) to list options.",

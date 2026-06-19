@@ -165,8 +165,7 @@ export default function createSegmentFetcher<TLoadedFormat, TSegmentDataType>({
       periodStart: period.start,
       periodEnd: period.end,
       mimeType: representation.mimeType,
-      baseCodecs: representation.baseCodecs,
-      chosenCodec: representation.chosenCodec,
+      codecs: representation.codecs[0],
       manifestPublishTime: manifest.publishTime,
     };
 

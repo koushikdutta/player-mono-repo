@@ -1,40 +1,31 @@
-import { describe, beforeEach, it, expect, vi, afterEach } from "vitest";
-import probeMediaContentType from "../../probers/mediaContentType";
+import { describe, beforeEach, it, expect, vi } from "vitest";
+import type IProbeMediaContentType from "../../probers/mediaContentType";
 import type { IMediaConfiguration } from "../../types";
-
-type IMockedMediaSource = {
-  isTypeSupported?: ((codec: string) => boolean) | boolean | undefined;
-} | null;
-
-const mocks: { default: { MediaSource_: IMockedMediaSource } } = vi.hoisted(() => {
-  return {
-    default: {
-      MediaSource_: {},
-    },
-  };
-});
-
-vi.mock("../../../../../compat/browser_compatibility_types", () => {
-  return mocks;
-});
 
 describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
   beforeEach(() => {
     vi.resetModules();
   });
-  afterEach(() => {
-    mocks.default.MediaSource_ = {};
-  });
 
   it("should throw if no compatible MediaSource API", async () => {
-    mocks.default.MediaSource_ = null;
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: null,
+    }));
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
     expect(() => probeMediaContentType({})).toThrowError("MediaSource API not available");
   });
 
   it("should throw if no compatible isTypeSupported API", async () => {
-    mocks.default.MediaSource_ = {
-      isTypeSupported: false,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: false,
+      },
+    }));
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
     expect(() => probeMediaContentType({})).toThrowError(
       "MediaSource.isTypeSupported API not available",
     );
@@ -42,12 +33,17 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should throw if no specified contentType in config", async () => {
     const mockIsTypeSupported = vi.fn(() => true);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(1);
     expect(() => probeMediaContentType(config)).toThrowError(
@@ -57,15 +53,20 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `Supported` when video contentType is supported", async () => {
     const mockIsTypeSupported = vi.fn(() => true);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       video: {
         contentType: "video/mp5",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("Supported");
@@ -74,15 +75,20 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `Supported` when audio contentType is supported", async () => {
     const mockIsTypeSupported = vi.fn(() => true);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       audio: {
         contentType: "audio/wma",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("Supported");
@@ -91,9 +97,11 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `Supported` when both contentTypes are supported", async () => {
     const mockIsTypeSupported = vi.fn(() => true);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       audio: {
@@ -103,6 +111,9 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
         contentType: "video/mp5",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect(probeMediaContentType(config)).toEqual("Supported");
     expect(mockIsTypeSupported).toHaveBeenCalledTimes(2);
@@ -110,15 +121,20 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `NotSupported` when audio contentType is not supported", async () => {
     const mockIsTypeSupported = vi.fn(() => false);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       audio: {
         contentType: "audio/wma",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("NotSupported");
@@ -127,15 +143,20 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `NotSupported` when video contentType is not supported", async () => {
     const mockIsTypeSupported = vi.fn(() => false);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       video: {
         contentType: "video/mp5",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("NotSupported");
@@ -144,9 +165,11 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
 
   it("should return `NotSupported` when contentTypes are not supported", async () => {
     const mockIsTypeSupported = vi.fn(() => false);
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       video: {
@@ -156,6 +179,9 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
         contentType: "audio/wma",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("NotSupported");
@@ -166,9 +192,11 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
     const mockIsTypeSupported = vi.fn((type: string) => {
       return type === "video/mp5";
     });
-    mocks.default.MediaSource_ = {
-      isTypeSupported: mockIsTypeSupported,
-    };
+    vi.doMock("../../../../../compat/browser_compatibility_types", () => ({
+      MediaSource_: {
+        isTypeSupported: mockIsTypeSupported,
+      },
+    }));
     const config: IMediaConfiguration = {
       type: "media-source",
       video: {
@@ -178,6 +206,9 @@ describe("MediaCapabilitiesProber - probers probeMediaContentType", () => {
         contentType: "audio/wma",
       },
     };
+    const probeMediaContentType = (
+      await vi.importActual("../../probers/mediaContentType")
+    ).default as typeof IProbeMediaContentType;
 
     expect.assertions(2);
     expect(probeMediaContentType(config)).toEqual("NotSupported");

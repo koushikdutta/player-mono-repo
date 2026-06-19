@@ -113,7 +113,8 @@ function fragmentWithinFastStartSwitch(
   nextFragLookupTolerance: number,
 ): boolean {
   if (
-    fragPrevious?.start === 0 &&
+    fragPrevious &&
+    fragPrevious.start === 0 &&
     fragPrevious.level < fragNext.level &&
     (fragPrevious.endPTS || 0) > 0
   ) {
@@ -203,6 +204,21 @@ export function pdtWithinToleranceTest(
   // endProgramDateTime can be null, default to zero
   const endProgramDateTime = candidate.endProgramDateTime || 0;
   return endProgramDateTime - candidateLookupTolerance > pdtBufferEnd;
+}
+
+export function findFragWithCC(
+  fragments: MediaFragment[],
+  cc: number,
+): MediaFragment | null {
+  return BinarySearch.search(fragments, (candidate) => {
+    if (candidate.cc < cc) {
+      return 1;
+    } else if (candidate.cc > cc) {
+      return -1;
+    } else {
+      return 0;
+    }
+  });
 }
 
 export function findNearestWithCC(

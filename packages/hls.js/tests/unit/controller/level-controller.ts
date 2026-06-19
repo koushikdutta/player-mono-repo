@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import LevelController from '../../../src/controller/level-controller';
@@ -11,7 +11,7 @@ import { PlaylistLevelType } from '../../../src/types/loader';
 import { AttrList } from '../../../src/utils/attr-list';
 import { getMediaSource } from '../../../src/utils/mediasource-helper';
 import HlsMock from '../../mocks/hls.mock';
-import { parsedLevel } from '../../mocks/mock-level';
+import { parsedLevel } from '../utils/mock-level';
 import type { Fragment } from '../../../src/loader/fragment';
 import type { LevelDetails } from '../../../src/loader/level-details';
 import type { ParsedMultivariantPlaylist } from '../../../src/loader/m3u8-parser';
@@ -26,7 +26,8 @@ import type {
   MediaPlaylistType,
 } from '../../../src/types/media-playlist';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 type LevelControllerTestable = Omit<LevelController, 'onManifestLoaded'> & {
   onManifestLoaded: (event: string, data: ManifestLoadedData) => void;
@@ -117,8 +118,7 @@ describe('LevelController', function () {
           name: '1080',
         }),
       ],
-      iframeVariants: [],
-      networkDetails: new Response('ok'),
+      networkDetails: '',
       sessionData: null,
       sessionKeys: null,
       contentSteering: null,
@@ -187,8 +187,7 @@ describe('LevelController', function () {
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         audioTracks: [],
         levels: [],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
         stats: new LoadStats(),
@@ -241,8 +240,7 @@ describe('LevelController', function () {
             name: '1080',
           }),
         ],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         sessionData: null,
         sessionKeys: null,
@@ -257,7 +255,6 @@ describe('LevelController', function () {
 
       expect(hls.trigger).to.have.been.calledWith(Events.MANIFEST_PARSED, {
         levels: data.levels.map((levelParsed) => new Level(levelParsed)),
-        iframeVariants: [],
         audioTracks: [],
         subtitleTracks: [],
         sessionData: null,
@@ -290,7 +287,6 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
       expect(parsedLevels).to.have.lengthOf(6, 'MANIFEST_LOADED levels');
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         levels: parsedLevels,
-        iframeVariants: [],
         audioTracks: [],
         subtitles: [],
         networkDetails: new Response('ok'),
@@ -339,8 +335,7 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
             name: '144',
           }),
         ],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         sessionData: null,
         sessionKeys: null,
@@ -353,7 +348,6 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
 
       const parsedData: ManifestParsedData = {
         levels: data.levels.map((levelParsed) => new Level(levelParsed)),
-        iframeVariants: [],
         audioTracks: data.audioTracks,
         subtitleTracks: [],
         sessionData: null,
@@ -386,8 +380,7 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
             audioCodec: 'mp4a.40.2',
           }),
         ],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         sessionData: null,
         sessionKeys: null,
@@ -401,7 +394,6 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, data);
       expect(hls.trigger).to.have.been.calledWith(Events.MANIFEST_PARSED, {
         levels: data.levels.map((levelParsed) => new Level(levelParsed)),
-        iframeVariants: [],
         audioTracks: data.audioTracks,
         subtitleTracks: [],
         sessionData: null,
@@ -428,8 +420,7 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
             audioCodec: 'mp4a.40.2',
           }),
         ],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         sessionData: null,
         sessionKeys: null,
@@ -443,7 +434,6 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, data);
       expect(hls.trigger).to.have.been.calledWith(Events.MANIFEST_PARSED, {
         levels: data.levels.map((levelParsed) => new Level(levelParsed)),
-        iframeVariants: [],
         audioTracks: data.audioTracks,
         subtitleTracks: [],
         sessionData: null,
@@ -468,8 +458,7 @@ http://bar.example.com/audio-only/prog_index.m3u8`,
             name: '144',
           }),
         ],
-        iframeVariants: [],
-        networkDetails: new Response('ok'),
+        networkDetails: '',
         subtitles: [],
         sessionData: null,
         sessionKeys: null,
@@ -694,7 +683,6 @@ http://bar.example.com/md/prog_index.m3u8`,
       expect(parsedLevels).to.have.lengthOf(4, 'MANIFEST_LOADED levels');
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         levels: parsedLevels,
-        iframeVariants: [],
         audioTracks: [],
         subtitles: [],
         networkDetails: new Response('ok'),
@@ -759,7 +747,6 @@ http://bar.example.com/md/prog_index.m3u8`;
       expect(parsedSubs).to.be.undefined;
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         levels: parsedLevels,
-        iframeVariants: [],
         audioTracks: parsedAudio!,
         subtitles: [],
         networkDetails: new Response('ok'),
@@ -823,7 +810,6 @@ http://bar.example.com/md/prog_index.m3u8`;
         expect(parsedSubs).to.have.lengthOf(9, 'MANIFEST_LOADED subtitles');
         levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
           levels: parsedLevels,
-          iframeVariants: [],
           audioTracks: parsedAudio,
           subtitles: parsedSubs,
           networkDetails: new Response('ok'),
@@ -967,7 +953,6 @@ http://bar.example.com/md/prog_index.m3u8`;
       expect(parsedSubs).to.have.lengthOf(3, 'MANIFEST_LOADED subtitles');
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         levels: parsedLevels,
-        iframeVariants: [],
         audioTracks: parsedAudio,
         subtitles: parsedSubs,
         networkDetails: new Response('ok'),
@@ -1062,7 +1047,6 @@ http://bar.example.com/md/prog_index.m3u8`;
       expect(parsedSubs).to.have.lengthOf(6, 'MANIFEST_LOADED subtitles');
       levelController.onManifestLoaded(Events.MANIFEST_LOADED, {
         levels: parsedLevels,
-        iframeVariants: [],
         audioTracks: parsedAudio,
         subtitles: parsedSubs,
         networkDetails: new Response('ok'),
@@ -1100,129 +1084,6 @@ http://bar.example.com/md/prog_index.m3u8`;
       expect(levels[29].audioGroups).to.deep.equal(['EC3-baz']);
       expect(levels[29].subtitleGroups).to.deep.equal(['subs-baz']);
       expect(levels[29].uri).to.equal('http://www.baz.com/tier18.m3u8');
-    });
-  });
-});
-
-describe('LevelController - nextLoadLevel', function () {
-  let hls: HlsMock;
-  let levelController: LevelControllerTestable;
-  let warnSpy: sinon.SinonSpy;
-  let nowStub: sinon.SinonStub;
-  let now: number;
-
-  beforeEach(function () {
-    now = 0;
-    nowStub = sinon.stub(performance, 'now').callsFake(() => now);
-
-    hls = new HlsMock({});
-    levelController = new LevelController(
-      hls as any,
-      null,
-    ) as unknown as LevelControllerTestable;
-
-    const data: ManifestLoadedData = {
-      audioTracks: [],
-      levels: [
-        parsedLevel({ bitrate: 105000, name: '144' }),
-        parsedLevel({ bitrate: 246440, name: '240' }),
-        parsedLevel({ bitrate: 460560, name: '380' }),
-        parsedLevel({ bitrate: 836280, name: '480' }),
-        parsedLevel({ bitrate: 2149280, name: '720' }),
-        parsedLevel({ bitrate: 6221600, name: '1080' }),
-      ],
-      iframeVariants: [],
-      networkDetails: new Response('ok'),
-      sessionData: null,
-      sessionKeys: null,
-      contentSteering: null,
-      startTimeOffset: null,
-      variableList: null,
-      stats: new LoadStats(),
-      subtitles: [],
-      url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-    };
-
-    levelController.onManifestLoaded(Events.MANIFEST_LOADED, data);
-    warnSpy = sinon.spy(levelController, 'warn');
-  });
-
-  afterEach(function () {
-    nowStub.restore();
-  });
-
-  describe('ABR switching', function () {
-    it('should not throttle when abrSwitchInterval is 0', function () {
-      hls.config.abrSwitchInterval = 0;
-
-      levelController.nextLoadLevel = 1;
-      levelController.nextLoadLevel = 2;
-      levelController.nextLoadLevel = 1;
-
-      expect(levelController.level).to.equal(1);
-      expect(warnSpy).not.to.have.been.called;
-    });
-
-    it('should allow first ABR switch immediately', function () {
-      hls.config.abrSwitchInterval = 2;
-
-      levelController.nextLoadLevel = 1;
-
-      expect(levelController.level).to.equal(1);
-      expect(warnSpy).not.to.have.been.called;
-    });
-
-    it('should prevent rapid ABR upswitches within interval', function () {
-      hls.config.abrSwitchInterval = 2;
-
-      levelController.nextLoadLevel = 1;
-      expect(levelController.level).to.equal(1);
-
-      now += 100;
-
-      levelController.nextLoadLevel = 2;
-
-      expect(levelController.level).to.equal(1);
-      expect(warnSpy).to.have.been.calledOnce;
-    });
-
-    it('should allow ABR switch after interval', function () {
-      hls.config.abrSwitchInterval = 1;
-
-      levelController.nextLoadLevel = 1;
-      expect(levelController.level).to.equal(1);
-
-      now += 1100;
-
-      levelController.nextLoadLevel = 2;
-
-      expect(levelController.level).to.equal(2);
-      expect(warnSpy).not.to.have.been.called;
-    });
-  });
-
-  describe('Manual switching', function () {
-    it('should not throttle manual level changes', function () {
-      hls.config.abrSwitchInterval = 2;
-
-      levelController.manualLevel = 1;
-      expect(levelController.level).to.equal(1);
-
-      levelController.manualLevel = 2;
-      expect(levelController.level).to.equal(2);
-      expect(warnSpy).not.to.have.been.called;
-    });
-
-    it('should respect manual level when switching to ABR mode', function () {
-      hls.config.abrSwitchInterval = 2;
-
-      levelController.manualLevel = 1;
-      expect(levelController.level).to.equal(1);
-
-      levelController.manualLevel = -1;
-
-      levelController.nextLoadLevel = 2;
-      expect(levelController.level).to.equal(2);
     });
   });
 });

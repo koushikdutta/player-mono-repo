@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-// TODO: move that file somewhere else
-import getBufferedDataPerMediaBuffer from "../../../core/entry/get_buffered_data_per_media_buffer";
+import getBufferedDataPerMediaBuffer from "../../../core/main/common/get_buffered_data_per_media_buffer";
 import type { IPausedPlaybackObservation } from "../../../core/types";
 import type { IManifestMetadata } from "../../../manifest";
 import { getMaximumSafePosition } from "../../../manifest";
@@ -122,7 +121,7 @@ export default function createCorePlaybackObserver(
     observationRef: IReadOnlySharedReference<IPlaybackObservation>,
     parentObserverCancelSignal: CancellationSignal,
   ): IReadOnlySharedReference<ICorePlaybackObservation> {
-    const canceller = new TaskCanceller("Core PlaybackObserver");
+    const canceller = new TaskCanceller();
     canceller.linkToSignal(parentObserverCancelSignal);
     canceller.linkToSignal(fnCancelSignal);
     const newRef = new SharedReference(

@@ -1,10 +1,11 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinonChai from 'sinon-chai';
 import { Fragment } from '../../../src/loader/fragment';
 import { LevelKey } from '../../../src/loader/level-key';
 import { PlaylistLevelType } from '../../../src/types/loader';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 describe('Fragment class tests', function () {
   let frag: Fragment;
@@ -76,23 +77,20 @@ describe('Fragment class tests', function () {
       frag.setByteRange('1000@10000');
       expect(frag.byteRangeStartOffset).to.equal(10000);
       expect(frag.byteRangeEndOffset).to.equal(11000);
-      expect(frag.byteRange).to.deep.equal([10000, 11000]);
     });
 
     it('set byte range with no offset and uses 0 as offset', function () {
       frag.setByteRange('5000');
       expect(frag.byteRangeStartOffset).to.equal(0);
       expect(frag.byteRangeEndOffset).to.equal(5000);
-      expect(frag.byteRange).to.deep.equal([0, 5000]);
     });
 
-    it('set byte range with no offset and uses previous segment end as offset', function () {
+    it('set byte range with no offset and uses 0 as offset', function () {
       const prevFrag = new Fragment(PlaylistLevelType.MAIN, '');
       prevFrag.setByteRange('1000@10000');
       frag.setByteRange('5000', prevFrag);
       expect(frag.byteRangeStartOffset).to.equal(11000);
       expect(frag.byteRangeEndOffset).to.equal(16000);
-      expect(frag.byteRange).to.deep.equal([11000, 16000]);
     });
   });
 

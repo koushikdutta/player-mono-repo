@@ -76,11 +76,7 @@ function parseISOBMFFEmbeddedTextTrack(
   }
   const chunkInfos = getISOBMFFTimingInfos(chunkBytes, isChunked, segment, initTimescale);
   const chunkData = getISOBMFFEmbeddedTextTrackData(
-    {
-      segment: context.segment,
-      codecs: context.chosenCodec,
-      language: context.language,
-    },
+    context,
     chunkBytes,
     initTimescale,
     chunkInfos,

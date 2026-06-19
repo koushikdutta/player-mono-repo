@@ -2,33 +2,26 @@
 /* eslint-env node */
 
 import { exec, spawn } from "child_process";
-import * as fs from "fs";
-import * as fsProm from "fs/promises";
+import * as fs from "fs/promises";
 import { createServer } from "http";
 import * as path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
-import runChrome from "../../scripts/run_chrome.mjs";
-import runFirefox from "../../scripts/run_firefox.mjs";
 import launchStaticServer from "../../scripts/launch_static_server.mjs";
 import removeDir from "../../scripts/utils/remove_dir.mjs";
 import runBundler from "../../scripts/run_bundler.mjs";
 import createContentServer from "../contents/server.mjs";
+import { rmSync, writeFileSync } from "fs";
 
-/**
- * Path to the directory this script is currently in.
- * The same path should contain the `./current.html` and `./previous.js` pages
- * and will contain our `./current.js` and `./previous.js` test page bundles.
- */
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-/** Default port of the HTTP server which will serve local contents. */
-const DEFAULT_CONTENT_SERVER_PORT = 3000;
+/** Port of the HTTP server which will serve local contents. */
+const CONTENT_SERVER_PORT = 3000;
 
-/** Default port of the HTTP server which will serve the test files */
-const DEFAULT_TEST_PAGE_PORT = 8080;
+/** Port of the HTTP server which will serve the performance test files */
+const PERF_TESTS_PORT = 8080;
 
-/** Default port of the HTTP server which will be used to exchange about test results. */
-const DEFAULT_RESULT_SERVER_PORT = 6789;
+/** Port of the HTTP server which will be used to exchange about test results. */
+const RESULT_SERVER_PORT = 6789;
 
 /**
  * Number of times test are runs on each browser/RxPlayer configuration.
@@ -38,6 +31,45 @@ const DEFAULT_RESULT_SERVER_PORT = 6789;
  * TODO: GitHub actions fails when running the 128th browser. Find out why.
  */
 const TEST_ITERATIONS = 30;
+
+/**
+ * After initialization is done, contains the path allowing to run the Chrome
+ * browser.
+ * @type {string|undefined|null}
+ */
+let CHROME_CMD;
+
+// /**
+//  * After initialization is done, contains the path allowing to run the Firefox
+//  * browser.
+//  * @type {string|undefined|null}
+//  */
+// let FIREFOX_CMD;
+
+/** Options used when starting the Chrome browser. */
+const CHROME_OPTIONS = [
+  "--enable-automation",
+  "--no-default-browser-check",
+  "--no-first-run",
+  "--disable-default-apps",
+  "--disable-popup-blocking",
+  "--disable-translate",
+  "--disable-background-timer-throttling",
+  "--disable-renderer-backgrounding",
+  "--disable-device-discovery-notifications",
+  "--autoplay-policy=no-user-gesture-required",
+  "--headless",
+  "--disable-gpu",
+  "--disable-dev-shm-usage",
+  "--disk-cache-dir=/dev/null",
+];
+
+// /** Options used when starting the Firefox browser. */
+// const FIREFOX_OPTIONS = [
+//   "-no-remote",
+//   "-wait-for-browser",
+//   "-headless",
+// ];
 
 /**
  * `ChildProcess` instance of the current browser being run.
@@ -66,139 +98,78 @@ const allSamples = {
 // If true, this script is called directly
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
+  if (args.includes("-h") || args.includes("--help")) {
+    displayHelp();
+    process.exit(0);
+  }
 
-  let resultServerPort = DEFAULT_RESULT_SERVER_PORT;
-  let contentServerPort = DEFAULT_CONTENT_SERVER_PORT;
-  let testPagePort = DEFAULT_TEST_PAGE_PORT;
-
-  let browser;
   let branchName;
-  let remote;
-  let reportFile;
-  /**
-   * @param {string|undefined} input
-   * @param {string} flagName
-   * @returns {number}
-   */
-  const parsePort = (input, flagName) => {
-    if (input === undefined) {
-      /* eslint-disable-next-line no-console */
-      console.error(`ERROR: no port provided to ${flagName} flag\n`);
-      displayHelp();
-      process.exit(1);
+  {
+    let branchNameIndex = args.indexOf("-b");
+    if (branchNameIndex < 0) {
+      branchNameIndex = args.indexOf("--branch");
     }
-    const port = +input;
-    if (isNaN(port)) {
-      /* eslint-disable-next-line no-console */
-      console.error(
-        `ERROR: Invalid port configured for flag ${flagName}. Should be a number, received "` +
-          input +
-          '"\n',
-      );
-      displayHelp();
-      process.exit(1);
-    }
-    return port;
-  };
-  for (let argOffset = 0; argOffset < args.length; argOffset++) {
-    const currentArg = args[argOffset];
-    switch (currentArg) {
-      case "-h":
-      case "--help":
-        displayHelp();
-        process.exit(0);
-        break;
-
-      case "--result-port":
-        argOffset++;
-        resultServerPort = parsePort(args[argOffset], currentArg);
-        break;
-
-      case "--page-port":
-        argOffset++;
-        testPagePort = parsePort(args[argOffset], currentArg);
-        break;
-
-      case "--content-port":
-        argOffset++;
-        contentServerPort = parsePort(args[argOffset], currentArg);
-        break;
-
-      case "-b":
-      case "--branch":
-        argOffset++;
-        branchName = args[argOffset];
-        if (branchName === undefined) {
-          // eslint-disable-next-line no-console
-          console.error("ERROR: no branch name provided\n");
-          displayHelp();
-          process.exit(1);
-        }
-        break;
-
-      case "-u":
-      case "--remote-git-url":
-        argOffset++;
-        remote = args[argOffset];
-        if (remote === undefined) {
-          // eslint-disable-next-line no-console
-          console.error("ERROR: no remote URL provided\n");
-          displayHelp();
-          process.exit(1);
-        }
-        break;
-
-      case "-r":
-      case "--report":
-        {
-          argOffset++;
-          reportFile = args[argOffset];
-          if (reportFile === undefined) {
-            // eslint-disable-next-line no-console
-            console.error("ERROR: no file path provided\n");
-            displayHelp();
-            process.exit(1);
-          }
-        }
-        break;
-
-      case "--browser":
-        argOffset++;
-        if (!["chrome", "firefox"].includes(args[argOffset])) {
-          /* eslint-disable-next-line no-console */
-          console.error(
-            `ERROR: Invalid browser configured: should be either "chrome" or "firefox", received: ` +
-              args[argOffset] +
-              '"\n',
-          );
-          displayHelp();
-          process.exit(1);
-        }
-        browser = args[argOffset];
-        break;
-
-      case "--":
-        argOffset = args.length;
-        break;
-
-      default:
+    if (branchNameIndex >= 0) {
+      branchName = args[branchNameIndex + 1];
+      if (branchName === undefined) {
         // eslint-disable-next-line no-console
-        console.error("ERROR: Unrecognized flag:", currentArg);
+        console.error("ERROR: no branch name provided\n");
         displayHelp();
         process.exit(1);
+      }
+    }
+  }
+
+  let remote;
+  {
+    let branchNameIndex = args.indexOf("-u");
+    if (branchNameIndex < 0) {
+      branchNameIndex = args.indexOf("--remote-git-url");
+    }
+    if (branchNameIndex >= 0) {
+      remote = args[branchNameIndex + 1];
+      if (remote === undefined) {
+        // eslint-disable-next-line no-console
+        console.error("ERROR: no remote URL provided\n");
+        displayHelp();
+        process.exit(1);
+      }
+    }
+  }
+
+  let reportFile;
+  {
+    let reportFileIndex = args.indexOf("-r");
+    if (reportFileIndex < 0) {
+      reportFileIndex = args.indexOf("--report");
+    }
+    if (reportFileIndex >= 0) {
+      reportFile = args[reportFileIndex + 1];
+      if (reportFile === undefined) {
+        // eslint-disable-next-line no-console
+        console.error("ERROR: no file path provided\n");
+        displayHelp();
+        process.exit(1);
+      }
+    }
+  }
+
+  /* eslint-disable no-console */
+  if (reportFile !== undefined) {
+    try {
+      console.log(`Removing previous report file if it exists ("${reportFile}")`);
+      rmSync(reportFile);
+    } catch (_) {
+      // We don't really care here
     }
   }
 
   initializePerformanceTestsPages({
     branchName: branchName ?? "dev",
     remoteGitUrl: remote,
-    contentServerPort,
   })
-    .then(() =>
-      runPerformanceTests({ browser, contentServerPort, resultServerPort, testPagePort }),
-    )
+    .then(() => runPerformanceTests())
     .then(async (results) => {
-      /* eslint-disable no-console */
       /** Contain results on the second run if it is done */
       let results2 = null;
       if (results.worse.length > 0) {
@@ -227,7 +198,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
 
       console.warn("\nRetrying one time just to check if unlucky...");
 
-      results2 = await runPerformanceTests(browser);
+      results2 = await runPerformanceTests();
       console.error("\nFinal result after 2 attempts\n-----------------------------\n");
 
       if (results.better.length > 0) {
@@ -290,7 +261,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
               firstRun: results,
               secondRun: results2,
             });
-            fs.writeFileSync(reportFile, htmlReport);
+            writeFileSync(reportFile, htmlReport);
           } catch (err) {
             console.error(`WARNING: Cannot write report: ${err.toString()}`);
           }
@@ -390,24 +361,10 @@ function formatResultAsMarkdownTable(results) {
 }
 
 /**
- * Initialize and start all tests on a browser..
- * @param {Object} params
- * @param {string} [params.browser="chrome"] - The browser to run the tests on.
- * "chrome" by default. Can be either "chrome" or "firefox".
- * @param {number} params.contentServerPort - The port through which test
- * contents are served.
- * @param {number} params.resultServerPort - The port through which test
- * results should be sent.
- * @param {number} params.testPagePort - The port through which the test page
- * is acceeded.
+ * Initialize and start all tests on Chrome.
  * @returns {Promise.<Object>}
  */
-function runPerformanceTests({
-  browser = "chrome",
-  contentServerPort = DEFAULT_CONTENT_SERVER_PORT,
-  resultServerPort = DEFAULT_RESULT_SERVER_PORT,
-  testPagePort = DEFAULT_TEST_PAGE_PORT,
-}) {
+function runPerformanceTests() {
   return new Promise((resolve, reject) => {
     let isFinished = false;
     let contentServer;
@@ -443,13 +400,7 @@ function runPerformanceTests({
       staticServer = undefined;
     };
 
-    initServers({
-      contentServerPort,
-      testPagePort,
-      resultServerPort,
-      onFinished,
-      onError,
-    })
+    initServers(onFinished, onError)
       .then((servers) => {
         contentServer = servers.contentServer;
         resultServer = servers.resultServer;
@@ -457,7 +408,7 @@ function runPerformanceTests({
         if (isFinished) {
           closeServers();
         }
-        return startAllTests({ browser, testPagePort, resultServerPort });
+        return startAllTestsOnChrome();
       })
       .catch(onError);
   });
@@ -465,33 +416,20 @@ function runPerformanceTests({
 
 /**
  * Initialize all servers used for the performance tests.
- * @param {Object} params
- * @param {number} params.contentServerPort - The port through which test
- * contents are served.
- * @param {number} params.resultServerPort - The port through which test
- * results should be sent.
- * @param {number} params.testPagePort - The port through which the test page
- * is acceeded.
- * @param {Function} params.onFinished
- * @param {function} params.onError
+ * @param {Function} onFinished
+ * @param {function} onError
  * @returns {Promise} - Resolves when all servers are listening.
  */
-async function initServers({
-  contentServerPort,
-  testPagePort,
-  resultServerPort,
-  onFinished,
-  onError,
-}) {
+async function initServers(onFinished, onError) {
   let contentServer;
   let staticServer;
   let resultServer;
   try {
-    contentServer = createContentServer({ port: contentServerPort });
+    contentServer = createContentServer(CONTENT_SERVER_PORT);
     staticServer = launchStaticServer(currentDirectory, {
-      httpPort: testPagePort,
+      httpPort: PERF_TESTS_PORT,
     });
-    resultServer = createResultServer({ port: resultServerPort, onFinished, onError });
+    resultServer = createResultServer(onFinished, onError);
     await Promise.all([
       contentServer.listeningPromise,
       staticServer.listeningPromise,
@@ -509,8 +447,6 @@ async function initServers({
 /**
  * Prepare all scripts needed for the performance tests.
  * @param {Object} opts - Various options for scripts initialization.
- * @param {number} params.contentServerPort - Port on which media content is
- * served.
  * @param {string} opts.branchName - The name of the branch results should be
  * compared to.
  * @param {string} [opts.remoteGitUrl] - The git URL where the current
@@ -518,30 +454,18 @@ async function initServers({
  * The one for the current git repository by default.
  * @returns {Promise} - Resolves when the initialization is finished.
  */
-async function initializePerformanceTestsPages({
-  branchName,
-  remoteGitUrl,
-  contentServerPort,
-}) {
-  await prepareLastRxPlayerTests({ branchName, remoteGitUrl, contentServerPort });
-  await prepareCurrentRxPlayerTests({ contentServerPort });
+async function initializePerformanceTestsPages({ branchName, remoteGitUrl }) {
+  await prepareLastRxPlayerTests({ branchName, remoteGitUrl });
+  await prepareCurrentRxPlayerTests();
 }
 
 /**
  * Build test file for testing the current RxPlayer.
- * @param {Object} params
- * @param {number} params.contentServerPort - Port on which media content is
- * served.
  * @returns {Promise}
  */
-async function prepareCurrentRxPlayerTests({ contentServerPort }) {
+async function prepareCurrentRxPlayerTests() {
   await linkCurrentRxPlayer();
-  await createBundle({
-    output: "current.js",
-    contentServerPort,
-    minify: true,
-    production: true,
-  });
+  await createBundle({ output: "current.js", minify: true, production: true });
 }
 
 /**
@@ -549,21 +473,14 @@ async function prepareCurrentRxPlayerTests({ contentServerPort }) {
  * @param {Object} opts - Various options.
  * @param {string} opts.branchName - The name of the branch results should be
  * compared to.
- * @param {number} params.contentServerPort - Port on which media content is
- * served.
  * @param {string} [opts.remoteGitUrl] - The git URL where the current
  * repository can be cloned for comparisons.
  * The one for the current git repository by default.
  * @returns {Promise}
  */
-async function prepareLastRxPlayerTests({ branchName, contentServerPort, remoteGitUrl }) {
+async function prepareLastRxPlayerTests({ branchName, remoteGitUrl }) {
   await linkRxPlayerBranch({ branchName, remoteGitUrl });
-  await createBundle({
-    contentServerPort,
-    output: "previous.js",
-    minify: true,
-    production: true,
-  });
+  await createBundle({ output: "previous.js", minify: true, production: true });
 }
 
 /**
@@ -577,12 +494,14 @@ async function linkCurrentRxPlayer() {
 
   const innerNodeModulesPath = path.join(currentDirectory, "node_modules");
   await removeDir(innerNodeModulesPath);
-  await fsProm.mkdir(innerNodeModulesPath);
+  await fs.mkdir(innerNodeModulesPath);
   const rxPlayerPath = path.join(innerNodeModulesPath, "rx-player");
-  await spawnProc("npm", ["run", "build"], {
-    parseError: (code) => new Error(`npm run build exited with code ${code}`),
-  }).promise;
-  await fsProm.symlink(path.join(currentDirectory, "..", ".."), rxPlayerPath);
+  await spawnProc(
+    "npm run build",
+    [],
+    (code) => new Error(`npm run build exited with code ${code}`),
+  ).promise;
+  await fs.symlink(path.join(currentDirectory, "..", ".."), rxPlayerPath);
 }
 
 /**
@@ -602,56 +521,48 @@ async function linkRxPlayerBranch({ branchName, remoteGitUrl }) {
 
   const innerNodeModulesPath = path.join(currentDirectory, "node_modules");
   await removeDir(innerNodeModulesPath);
-  await fsProm.mkdir(innerNodeModulesPath);
+  await fs.mkdir(innerNodeModulesPath);
   const rxPlayerPath = path.join(innerNodeModulesPath, "rx-player");
   let url =
     remoteGitUrl ??
     (await execCommandAndGetFirstOutput("git config --get remote.origin.url"));
   url = url.trim();
-  await spawnProc("git", ["clone", "--depth", "1", "-b", branchName, url, rxPlayerPath], {
-    parseError: (code) => new Error(`git clone exited with code ${code}`),
-  }).promise;
-  await spawnProc("npm", ["install"], {
-    cwd: rxPlayerPath,
-    parseError: (code) => new Error(`npm install failed with code ${code}`),
-  }).promise;
-  await spawnProc("npm", ["run", "build"], {
-    cwd: rxPlayerPath,
-    parseError: (code) => new Error(`npm run build exited with code ${code}`),
-  }).promise;
+  await spawnProc(
+    `git clone -b ${branchName} ${url} ${rxPlayerPath}`,
+    [],
+    (code) => new Error(`git clone exited with code ${code}`),
+  ).promise;
+  await spawnProc(
+    `cd ${rxPlayerPath} && npm install`,
+    [],
+    (code) => new Error(`npm install failed with code ${code}`),
+  ).promise;
+  await spawnProc(
+    `cd ${rxPlayerPath} && npm run build`,
+    [],
+    (code) => new Error(`npm run build exited with code ${code}`),
+  ).promise;
 
   // GitHub actions, for unknown reasons, want to use the root's `dist` directory
   // TODO: find why
-  await fsProm.symlink(
+  await fs.symlink(
     path.join(rxPlayerPath, "dist"),
     path.join(currentDirectory, "..", "..", "dist"),
   );
 }
 
 /**
- * Build the `tasks` array and start all tests on the given browser.
- * @param {Object} params
- * @param {string} params.browser - The web browser to run those tests on. Can
- * be either "chrome" or "firefox".
- * @param {number} params.resultServerPort - The port through which test
- * results should be sent.
- * @param {number} params.testPagePort - The port through which the test page
- * is acceeded.
+ * Build the `tasks` array and start all tests on the Chrome browser.
  * @returns {Promise}
  */
-async function startAllTests({ browser, testPagePort, resultServerPort }) {
+async function startAllTestsOnChrome() {
+  CHROME_CMD = await getChromeCmd();
   tasks.length = 0;
   for (let i = 0; i < TEST_ITERATIONS; i++) {
-    tasks.push(() =>
-      startIteration({
-        browser,
-        startWithCurrent: i % 2 === 0,
-        iteration: i + 1,
-        total: TEST_ITERATIONS,
-        testPagePort,
-        resultServerPort,
-      }),
-    );
+    tasks.push(() => startTestsOnChrome(i % 2 === 0, i + 1, TEST_ITERATIONS));
+  }
+  if (CHROME_CMD === null) {
+    throw new Error("Error: Chrome not found on the current platform");
   }
   if (tasks.length === 0) {
     throw new Error("No task scheduled");
@@ -683,69 +594,60 @@ function startNextTaskOrFinish(onFinished) {
 }
 
 /**
- * Start browser running performance tests.
- * @param {Object} params
- * @param {boolean} params.startWithCurrent - If `true` we will begin with
- * tests on the current build. If `false` we will start with the previous
- * build. We will then alternate.
+ * Start Chrome browser running performance tests.
+ * @param {boolean} startWithCurrent - If `true` we will begin with tests on the
+ * current build. If `false` we will start with the previous build. We will
+ * then alternate.
  * The global idea is to ensure we're testing both cases as to remove some
  * potential for lower performances due e.g. to browser internal logic.
- * @param {string} params.browser - The web browser to run those tests on.
- * Can be either "chrome" or "firefox".
- * @param {number} params.iteration - The current test iteration, starting
- * from `1` to `total`. Used to indicate progress.
- * @param {number} params.total - The maximum number of iterations. Used to
+ * @param {number} testNb - The current test iteration, starting from `1` to
+ * `testTotal`. Used to indicate progress.
+ * @param {number} testTotal - The maximum number of iterations. Used to
  * indicate progress.
  * @returns {Promise}
  */
-async function startIteration({
-  browser,
-  startWithCurrent,
-  iteration,
-  total,
-  testPagePort,
-  resultServerPort,
-}) {
+async function startTestsOnChrome(startWithCurrent, testNb, testTotal) {
+  // eslint-disable-next-line no-console
+  console.log(`Running tests on Chrome (${testNb}/${testTotal})`);
+  return startPerfhomepageOnChrome(
+    startWithCurrent
+      ? `current.html#p=${RESULT_SERVER_PORT};`
+      : `previous.html#p=${RESULT_SERVER_PORT};`,
+  ).catch((err) => {
+    throw new Error("Could not launch page on Chrome: " + err.toString());
+  });
+}
+
+/**
+ * Start the performance tests on Chrome.
+ * Set `currentBrowser` to chrome.
+ * @param {string} homePage - Page on which to run the browser.
+ */
+async function startPerfhomepageOnChrome(homePage) {
   if (currentBrowser !== undefined) {
     currentBrowser.kill("SIGKILL");
   }
-  const url = startWithCurrent
-    ? `http://localhost:${testPagePort}/current.html#p=${resultServerPort};`
-    : `http://localhost:${testPagePort}/previous.html#p=${resultServerPort};`;
-  if (browser === "firefox") {
-    // eslint-disable-next-line no-console
-    console.log(`Running tests on Firefox (${iteration}/${total})`);
-    currentBrowser = await runFirefox(url, {
-      headless: true,
-      enableAutoPlay: true,
-    }).catch((err) => {
-      throw new Error("Could not launch page on Firefox: " + err.toString());
-    });
-  } else {
-    // eslint-disable-next-line no-console
-    console.log(`Running tests on Chrome (${iteration}/${total})`);
-    currentBrowser = await runChrome(url, {
-      headless: true,
-      enableAutoPlay: true,
-    }).catch((err) => {
-      throw new Error("Could not launch page on Chrome: " + err.toString());
-    });
+  if (CHROME_CMD === undefined || CHROME_CMD === null) {
+    throw new Error("Starting browser before initialization");
   }
+  const spawned = spawnProc(CHROME_CMD, [
+    ...CHROME_OPTIONS,
+    `http://localhost:${PERF_TESTS_PORT}/${homePage}`,
+  ]);
+  currentBrowser = spawned.child;
 }
 
 /**
  * Create HTTP server which will receive test results and react appropriately.
- * @param {Object} params
- * @param {number} params.port
- * @param {Function} params.onFinished
- * @param {function} params.onError
+ * @param {Function} onFinished
+ * @param {function} onError
  * @returns {Object}
  */
-function createResultServer({ port, onFinished, onError }) {
+function createResultServer(onFinished, onError) {
   const server = createServer(onRequest);
   return {
     listeningPromise: new Promise((res) => {
-      server.listen(port, function () {
+      server.listen(RESULT_SERVER_PORT, function () {
         res();
       });
     }),
@@ -1074,10 +976,8 @@ function getSamplePerScenarios(samplesObj) {
  * Build the performance tests.
  * @param {Object} options
  * @param {Object} options.output - The output file
- * @param {number} options.contentServerPort - Port on which media content is
- * served.
  * @param {boolean} [options.minify] - If `true`, the output will be minified.
- * @param {boolean} [options.production=true] - If `false`, the code will be compiled
+ * @param {boolean} [options.production] - If `false`, the code will be compiled
  * in "development" mode, which has supplementary assertions.
  * @returns {Promise}
  */
@@ -1088,36 +988,34 @@ async function createBundle(options) {
       minify,
       silent: true,
       globalScope: false,
-      production: options.production ?? true,
+      production: true,
       watch: false,
       outfile: path.join(currentDirectory, options.output),
       globals: {
         __TEST_CONTENT_SERVER__: JSON.stringify({
           URL: "127.0.0.1",
-          PORT: String(options.contentServerPort),
+          PORT: "3000",
         }),
       },
     });
   } catch (err) {
-    throw new Error(`Performance build failed: ${err}`);
+    throw new Error(`Performance build failed:`, err);
   }
 }
 
 /**
  * @param {string} command
  * @param {Array.<string>} args
- * @param {Object} [params]
- * @param {string|undefined} [params.cwd]
- * @param {Function|undefined} [params.parseError]
+ * @param {Function|undefined} [errorOnCode]
  * @returns {Object}
  */
-function spawnProc(command, args, { cwd, parseError } = {}) {
+function spawnProc(command, args, errorOnCode) {
   let child;
   const prom = new Promise((res, rej) => {
-    child = spawn(command, args, { cwd, stdio: "inherit" });
+    child = spawn(command, args, { shell: true, stdio: "inherit" });
     child.on("close", (code) => {
-      if (code !== 0 && typeof parseError === "function") {
-        rej(parseError(code));
+      if (code !== 0 && typeof errorOnCode === "function") {
+        rej(errorOnCode(code));
       }
       res();
     });
@@ -1127,6 +1025,71 @@ function spawnProc(command, args, { cwd, parseError } = {}) {
     child,
   };
 }
+
+/**
+ * Returns string corresponding to the Chrome binary.
+ * @returns {Promise.<string>}
+ */
+async function getChromeCmd() {
+  switch (process.platform) {
+    case "win32": {
+      const suffix = "\\Google\\Chrome\\Application\\chrome.exe";
+      const prefixes = [
+        process.env.LOCALAPPDATA,
+        process.env.PROGRAMFILES,
+        process.env["PROGRAMFILES(X86)"],
+      ];
+      for (const prefix of prefixes) {
+        try {
+          const windowsChromeDirectory = path.join(prefix, suffix);
+          fs.accessSync(windowsChromeDirectory);
+          return windowsChromeDirectory;
+        } catch (e) {}
+      }
+
+      return null;
+    }
+
+    case "darwin": {
+      const defaultPath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+      try {
+        const homePath = path.join(process.env.HOME, defaultPath);
+        fs.accessSync(homePath);
+        return homePath;
+      } catch (e) {
+        return defaultPath;
+      }
+    }
+
+    case "linux": {
+      const chromeBins = ["google-chrome", "google-chrome-stable"];
+      for (const chromeBin of chromeBins) {
+        try {
+          await execCommandAndGetFirstOutput(`which ${chromeBin}`);
+          return chromeBin;
+        } catch (e) {}
+      }
+      return null;
+    }
+    default:
+      throw new Error("Error: unsupported platform:", process.platform);
+  }
+}
+//
+// /**
+//  * Returns string corresponding to the Chrome binary.
+//  * @returns {Promise.<string>}
+//  */
+// async function getFirefoxCmd() {
+//   switch (process.platform) {
+//     case "linux": {
+//       return "firefox";
+//     }
+//     // TODO other platforms
+//     default:
+//       throw new Error("Error: unsupported platform:", process.platform);
+//   }
+// }
 
 function execCommandAndGetFirstOutput(command) {
   return new Promise((res, rej) => {
@@ -1260,14 +1223,6 @@ Available options:
                                     Defaults to the "dev" branch.,
   -u <URL>, --remote-git-url <URL>  Specify the remote git URL where the current repository can be cloned from.
                                     Defaults to the current remote URL.
-  --browser <BROWSER>               The browser to run the tests on. Can be "chrome" or "firefox".
-                                    "chrome" by default.
-  --result-port <NUMBER>            Configure the port used to send/receive test results.
-                                    ${DEFAULT_RESULT_SERVER_PORT} by default.
-  --page-port <NUMBER>              Configure the port used to serve the test page.
-                                    ${DEFAULT_TEST_PAGE_PORT} by default.
-  --content-port <NUMBER>           Configure the port used to serve test contents.
-                                    ${DEFAULT_CONTENT_SERVER_PORT} by default.
   -r <path>, --report <path>        Optional path to HTML file where a report will be written in once done.`,
   );
 }

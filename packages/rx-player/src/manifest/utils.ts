@@ -1,4 +1,3 @@
-import log from "../log";
 import type { IProcessedProtectionData } from "../main_thread/types";
 import type { IManifest, IPeriod, IAdaptation, IPeriodsUpdateResult } from "../manifest";
 import type {
@@ -15,7 +14,6 @@ import arrayFind from "../utils/array_find";
 import isNullOrUndefined from "../utils/is_null_or_undefined";
 import getMonotonicTimeStamp from "../utils/monotonic_timestamp";
 import { objectValues } from "../utils/object_values";
-import { ManifestMetadataFormat } from "./types";
 import type {
   IAdaptationMetadata,
   IManifestMetadata,
@@ -328,12 +326,12 @@ export function toVideoTrack(
 export function toAudioRepresentation(
   representation: IRepresentationMetadata,
 ): IAudioRepresentation {
-  const { id, bitrate, chosenCodec, isSpatialAudio, isSupported, decipherable } =
+  const { id, bitrate, codecs, isSpatialAudio, isSupported, decipherable } =
     representation;
   return {
     id,
     bitrate,
-    codec: chosenCodec,
+    codec: codecs?.[0],
     isSpatialAudio,
     isCodecSupported: isSupported,
     decipherable,
@@ -353,7 +351,7 @@ export function toVideoRepresentation(
     frameRate,
     width,
     height,
-    chosenCodec,
+    codecs,
     hdrInfo,
     isSupported,
     decipherable,
@@ -365,7 +363,7 @@ export function toVideoRepresentation(
     frameRate,
     width,
     height,
-    codec: chosenCodec,
+    codec: codecs?.[0],
     hdrInfo,
     isCodecSupported: isSupported,
     decipherable,
@@ -450,9 +448,7 @@ export function updateDecipherabilityFromKeyIds(
   },
 ): IDecipherabilityStatusChangedElement[] {
   const { whitelistedKeyIds, blacklistedKeyIds, delistedKeyIds } = updates;
-  const isDecipherable = (
-    representation: IRepresentationMetadata,
-  ): boolean | undefined => {
+  return updateRepresentationsDeciperability(manifest, (representation) => {
     if (representation.contentProtections === undefined) {
       return representation.decipherable;
     }
@@ -477,14 +473,7 @@ export function updateDecipherabilityFromKeyIds(
       }
     }
     return representation.decipherable;
-  };
-
-  if (manifest.manifestFormat === ManifestMetadataFormat.Class) {
-    (manifest as IManifest).updateRepresentationsDeciperability(({ representation }) => {
-      return isDecipherable(representation);
-    });
-  }
-  return updateRepresentationsDeciperability(manifest, isDecipherable);
+  });
 }
 
 /**
@@ -497,7 +486,7 @@ export function updateDecipherabilityFromProtectionData(
   manifest: IManifestMetadata,
   initData: IProcessedProtectionData,
 ): IDecipherabilityStatusChangedElement[] {
-  const isDecipherable = (representation: IRepresentationMetadata) => {
+  return updateRepresentationsDeciperability(manifest, (representation) => {
     if (representation.decipherable === false) {
       return false;
     }
@@ -521,13 +510,7 @@ export function updateDecipherabilityFromProtectionData(
       }
     }
     return representation.decipherable;
-  };
-  if (manifest.manifestFormat === ManifestMetadataFormat.Class) {
-    (manifest as IManifest).updateRepresentationsDeciperability(({ representation }) => {
-      return isDecipherable(representation);
-    });
-  }
-  return updateRepresentationsDeciperability(manifest, isDecipherable);
+  });
 }
 
 /**
@@ -594,16 +577,6 @@ export function replicateUpdatesOnManifestMetadata(
   newManifest: Omit<IManifestMetadata, "periods">,
   updates: IPeriodsUpdateResult,
 ) {
-  if (baseManifest.manifestFormat === ManifestMetadataFormat.Class) {
-    // This function is not intended for and could break a `Manifest` instance, as
-    // it might mutate it by adding metadata objects to it, whereas the `Manifest`
-    // instance generally expect the "instance versions" of those objects instead.
-    log.error(
-      "manifest",
-      "`replicateUpdatesOnManifestMetadata` called on a Manifest instance",
-    );
-    return;
-  }
   for (const prop of Object.keys(newManifest)) {
     if (prop !== "periods") {
       // trust me bro

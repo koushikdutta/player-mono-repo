@@ -16,9 +16,11 @@
 
 import RxPlayer from "../../../src/index.ts";
 import { MULTI_THREAD } from "../../../src/experimental/features";
-import { EMBEDDED_DASH_WASM } from "../../../dist/es2017/__GENERATED_CODE/index.js";
-import TestWorkerEmbed from "../../embedded_worker_bundle";
-import { manifestInfos } from "../../contents/static/DASH_static_SegmentTimeline";
+import {
+  EMBEDDED_WORKER,
+  EMBEDDED_DASH_WASM,
+} from "../../../dist/es2017/__GENERATED_CODE/index.js";
+import { manifestInfos } from "../../contents/DASH_static_SegmentTimeline";
 import sleep from "../../utils/sleep.js";
 import waitForState, {
   waitForLoadedStateAfterLoadVideo,
@@ -50,7 +52,7 @@ function runInitialPlaybackTests({ multithread } = {}) {
       player = new RxPlayer();
       if (multithread === true) {
         player.attachWorker({
-          workerUrl: TestWorkerEmbed,
+          workerUrl: EMBEDDED_WORKER,
           dashWasmUrl: EMBEDDED_DASH_WASM,
         });
       }
@@ -260,166 +262,63 @@ function runInitialPlaybackTests({ multithread } = {}) {
       expect(player.getPlayerState()).to.equal("PAUSED");
     });
 
-    it(
-      "should download first segment when wanted buffer ahead is under first segment duration",
-      { timeout: 4000 },
-      async function () {
-        let mainThreadManifestLoaderCalledTimes = 0;
-        let mainThreadSegmentLoaderCalledTimes = 0;
-        let workerManifestLoaderCalledTimes = 0;
-        let workerSegmentLoaderCalledTimes = 0;
-        let validManifestLoaderCallTimes = 0;
+    it("should download first segment when wanted buffer ahead is under first segment duration", async function () {
+      let manifestLoaderCalledTimes = 0;
+      let segmentLoaderLoaderCalledTimes = 0;
+      const manifestLoader = (man, callbacks) => {
+        expect(manifestInfos.url).to.equal(man.url);
+        manifestLoaderCalledTimes++;
+        callbacks.fallback();
+      };
+      const segmentLoader = (_, callbacks) => {
+        segmentLoaderLoaderCalledTimes++;
+        callbacks.fallback();
+      };
+      player.setWantedBufferAhead(2);
+      player.loadVideo({
+        transport: manifestInfos.transport,
+        url: manifestInfos.url,
+        manifestLoader,
+        segmentLoader,
+      });
 
-        const manifestLoader = (man, callbacks) => {
-          mainThreadManifestLoaderCalledTimes++;
-          expect(manifestInfos.url).to.equal(man.url);
-          callbacks.fallback();
-          validManifestLoaderCallTimes++;
-        };
+      expect(manifestLoaderCalledTimes).to.equal(1);
+      await sleep(500);
+      expect(manifestLoaderCalledTimes).to.equal(1);
 
-        const segmentLoader = (_, callbacks) => {
-          mainThreadSegmentLoaderCalledTimes++;
-          callbacks.fallback();
-        };
+      expect(segmentLoaderLoaderCalledTimes).to.equal(4);
+      expect(player.getCurrentBufferGap()).to.be.above(4);
+      expect(player.getCurrentBufferGap()).to.be.below(5);
+    });
 
-        if (multithread === true) {
-          const workerInterface = player.getWorkerInterface();
-          expect(workerInterface).not.toBeNull();
-          workerInterface.addMessageListener("manifest-loader", (man) => {
-            workerManifestLoaderCalledTimes++;
-            expect(manifestInfos.url).to.equal(man.url);
-            validManifestLoaderCallTimes++;
-          });
-          workerInterface.addMessageListener("segment-loader", (_) => {
-            workerSegmentLoaderCalledTimes++;
-          });
-        }
+    it("should download more than the first segment when wanted buffer ahead is over the first segment duration", async function () {
+      let manifestLoaderCalledTimes = 0;
+      let segmentLoaderLoaderCalledTimes = 0;
+      const manifestLoader = (man, callbacks) => {
+        expect(manifestInfos.url).to.equal(man.url);
+        manifestLoaderCalledTimes++;
+        callbacks.fallback();
+      };
+      const segmentLoader = (_, callbacks) => {
+        segmentLoaderLoaderCalledTimes++;
+        callbacks.fallback();
+      };
+      player.setWantedBufferAhead(20);
+      player.loadVideo({
+        transport: manifestInfos.transport,
+        url: manifestInfos.url,
+        manifestLoader,
+        segmentLoader,
+      });
 
-        player.setWantedBufferAhead(2);
-        player.loadVideo({
-          transport: manifestInfos.transport,
-          url: manifestInfos.url,
-          manifestLoader: {
-            fn: manifestLoader,
-            workerId: "default-manifest-loader",
-          },
-          segmentLoader: {
-            fn: segmentLoader,
-            workerId: "default-segment-loader",
-          },
-        });
-        await sleep(0);
+      expect(manifestLoaderCalledTimes).to.equal(1);
+      await sleep(300);
+      expect(manifestLoaderCalledTimes).to.equal(1);
 
-        const mode = player.getCurrentModeInformation();
-        expect(mode).not.toBeNull();
-        expect(mode.useWorker).toEqual(multithread === true);
-        expect(mode.isDirectFile).toEqual(false);
-
-        // should only have the manifest for now
-        expect(mainThreadManifestLoaderCalledTimes).to.equal(mode.useWorker ? 0 : 1);
-        expect(workerManifestLoaderCalledTimes).to.equal(0);
-        expect(validManifestLoaderCallTimes).to.equal(mode.useWorker ? 0 : 1);
-
-        await sleep(3000);
-
-        if (mode.useWorker) {
-          expect(mainThreadManifestLoaderCalledTimes).to.equal(0);
-          expect(workerManifestLoaderCalledTimes).to.equal(1);
-          expect(validManifestLoaderCallTimes).to.equal(1);
-          expect(mainThreadSegmentLoaderCalledTimes).to.equal(0);
-          expect(workerSegmentLoaderCalledTimes).to.equal(4);
-        } else {
-          expect(mainThreadManifestLoaderCalledTimes).to.equal(1);
-          expect(workerManifestLoaderCalledTimes).to.equal(0);
-          expect(validManifestLoaderCallTimes).to.equal(1);
-          expect(mainThreadSegmentLoaderCalledTimes).to.equal(4);
-          expect(workerSegmentLoaderCalledTimes).to.equal(0);
-        }
-
-        expect(player.getCurrentBufferGap()).to.be.above(4);
-        expect(player.getCurrentBufferGap()).to.be.below(5);
-      },
-    );
-
-    it(
-      "should download more than the first segment when wanted buffer ahead is over the first segment duration",
-      { timeout: 20000, retry: 2 },
-      async function () {
-        let mainThreadManifestLoaderCalledTimes = 0;
-        let mainThreadSegmentLoaderCalledTimes = 0;
-        let workerManifestLoaderCalledTimes = 0;
-        let workerSegmentLoaderCalledTimes = 0;
-        let validManifestLoaderCallTimes = 0;
-
-        const manifestLoader = (man, callbacks) => {
-          mainThreadManifestLoaderCalledTimes++;
-          expect(manifestInfos.url).to.equal(man.url);
-          callbacks.fallback();
-          validManifestLoaderCallTimes++;
-        };
-
-        const segmentLoader = (_, callbacks) => {
-          mainThreadSegmentLoaderCalledTimes++;
-          callbacks.fallback();
-        };
-
-        if (multithread === true) {
-          const workerInterface = player.getWorkerInterface();
-          expect(workerInterface).not.toBeNull();
-          workerInterface.addMessageListener("manifest-loader", (man) => {
-            workerManifestLoaderCalledTimes++;
-            expect(manifestInfos.url).to.equal(man.url);
-            validManifestLoaderCallTimes++;
-          });
-          workerInterface.addMessageListener("segment-loader", (_) => {
-            workerSegmentLoaderCalledTimes++;
-          });
-        }
-
-        player.setWantedBufferAhead(20);
-        player.loadVideo({
-          transport: manifestInfos.transport,
-          url: manifestInfos.url,
-          manifestLoader: {
-            fn: manifestLoader,
-            workerId: "default-manifest-loader",
-          },
-          segmentLoader: {
-            fn: segmentLoader,
-            workerId: "default-segment-loader",
-          },
-        });
-        await sleep(0);
-
-        const mode = player.getCurrentModeInformation();
-        expect(mode).not.toBeNull();
-        expect(mode.useWorker).toEqual(multithread === true);
-        expect(mode.isDirectFile).toEqual(false);
-
-        // should only have the manifest for now
-        expect(mainThreadManifestLoaderCalledTimes).to.equal(mode.useWorker ? 0 : 1);
-        expect(workerManifestLoaderCalledTimes).to.equal(0);
-        expect(validManifestLoaderCallTimes).to.equal(mode.useWorker ? 0 : 1);
-
-        await checkAfterSleepWithBackoff({ maxTimeMs: 15000 }, () => {
-          if (mode.useWorker) {
-            expect(mainThreadManifestLoaderCalledTimes).to.equal(0);
-            expect(workerManifestLoaderCalledTimes).to.equal(1);
-            expect(validManifestLoaderCallTimes).to.equal(1);
-            expect(mainThreadSegmentLoaderCalledTimes).to.equal(0);
-            expect(workerSegmentLoaderCalledTimes).to.equal(12);
-          } else {
-            expect(mainThreadManifestLoaderCalledTimes).to.equal(1);
-            expect(workerManifestLoaderCalledTimes).to.equal(0);
-            expect(validManifestLoaderCallTimes).to.equal(1);
-            expect(mainThreadSegmentLoaderCalledTimes).to.equal(12);
-            expect(workerSegmentLoaderCalledTimes).to.equal(0);
-          }
-          expect(player.getCurrentBufferGap()).to.be.above(18);
-          expect(player.getCurrentBufferGap()).to.be.below(30);
-        });
-      },
-    );
+      expect(segmentLoaderLoaderCalledTimes).to.equal(12);
+      expect(player.getCurrentBufferGap()).to.be.above(18);
+      expect(player.getCurrentBufferGap()).to.be.below(30);
+    });
 
     it("should continue downloading when seek to wanted buffer ahead", async function () {
       player.setWantedBufferAhead(2);
@@ -428,10 +327,10 @@ function runInitialPlaybackTests({ multithread } = {}) {
         url: manifestInfos.url,
       });
       await waitForLoadedStateAfterLoadVideo(player);
-      await sleep(500);
+      await sleep(100);
       const lastPositionWithBuffer = player.getVideoElement().buffered.end(0);
       player.seekTo(lastPositionWithBuffer);
-      await sleep(500);
+      await sleep(100);
       expect(player.getVideoElement().buffered.end(0)).to.be.above(
         lastPositionWithBuffer,
       );
@@ -567,11 +466,12 @@ function runInitialPlaybackTests({ multithread } = {}) {
         url: manifestInfos.url,
       });
       await waitForLoadedStateAfterLoadVideo(player);
-      await checkAfterSleepWithBackoff({ maxTimeMs: 5000 }, () => {
-        expect(player.getCurrentBufferGap()).to.be.below(6 * 3);
-        expect(player.getCurrentBufferGap()).to.be.above(6 * 1);
-      });
-    }, 10000);
+      await sleep(800);
+      // And to take into consideration the estimation errors,
+      // we round it up to 9sec
+      expect(player.getCurrentBufferGap()).to.be.below(6 * 3);
+      expect(player.getCurrentBufferGap()).to.be.above(6 * 1);
+    }, 4000);
 
     it("should remove behind if buffer full", async function () {
       // Force a given video Representation

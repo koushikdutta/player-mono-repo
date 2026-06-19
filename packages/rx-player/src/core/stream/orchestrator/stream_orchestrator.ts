@@ -162,11 +162,9 @@ export default function StreamOrchestrator(
      */
     let enableOutOfBoundsCheck = false;
 
-    /** Cancels all currently created `PeriodStream`s. */
-    let allStreamsCanceller = new TaskCanceller(
-      "StreamOrchestrator Streams for " + bufferType,
-    );
-    allStreamsCanceller.linkToSignal(orchestratorCancelSignal);
+    /** Cancels currently created `PeriodStream`s. */
+    let currentCanceller = new TaskCanceller();
+    currentCanceller.linkToSignal(orchestratorCancelSignal);
 
     // Restart the current Stream when the wanted time is in another period
     // than the ones already considered
@@ -198,11 +196,9 @@ export default function StreamOrchestrator(
           periodList.removeElement(period);
           callbacks.periodStreamCleared({ type: bufferType, manifest, period });
         }
-        allStreamsCanceller.cancel("PeriodStream is out of bounds");
-        allStreamsCanceller = new TaskCanceller(
-          "StreamOrchestrator Streams for " + bufferType,
-        );
-        allStreamsCanceller.linkToSignal(orchestratorCancelSignal);
+        currentCanceller.cancel();
+        currentCanceller = new TaskCanceller();
+        currentCanceller.linkToSignal(orchestratorCancelSignal);
 
         // As previous callbacks may have performed unknown side-effects, just
         // re-compute the next Period now.
@@ -227,7 +223,7 @@ export default function StreamOrchestrator(
           if (orchestratorCancelSignal.isCancelled()) {
             return;
           }
-          allStreamsCanceller.cancel("decipherabilityUpdate event");
+          currentCanceller.cancel();
           callbacks.error(err);
         });
       },
@@ -269,7 +265,7 @@ export default function StreamOrchestrator(
           callbacks.periodStreamCleared(payload);
         },
         error(err: unknown): void {
-          allStreamsCanceller.cancel("PeriodStream err callback");
+          currentCanceller.cancel();
           callbacks.error(err);
         },
       };
@@ -277,7 +273,7 @@ export default function StreamOrchestrator(
         bufferType,
         period,
         consecutivePeriodStreamCb,
-        allStreamsCanceller.signal,
+        currentCanceller.signal,
       );
     }
 
@@ -301,7 +297,7 @@ export default function StreamOrchestrator(
     }
 
     /**
-     * React to a Manifest's `decipherabilityUpdate` event.
+     * React to a Manifest's decipherability updates.
      * @param {Array.<Object>} updates
      * @returns {Promise}
      */
@@ -353,36 +349,30 @@ export default function StreamOrchestrator(
 
       // First close all Stream currently active so they don't continue to
       // load and push segments.
+      enableOutOfBoundsCheck = false;
+
       log.info("Stream", "Destroying all PeriodStreams for decipherability matters", {
         bufferType,
       });
-      enableOutOfBoundsCheck = false;
       while (periodList.length() > 0) {
         const period = periodList.get(periodList.length() - 1);
         periodList.removeElement(period);
         callbacks.periodStreamCleared({ type: bufferType, manifest, period });
       }
 
-      allStreamsCanceller.cancel("decipherability update");
-      allStreamsCanceller = new TaskCanceller(
-        "StreamOrchestrator Streams for " + bufferType,
-      );
-      allStreamsCanceller.linkToSignal(orchestratorCancelSignal);
-
-      /**
-       * Re-capture of this new `allStreamsCanceller` in a local context, to be
-       * able to re-check specifically it after asynchronous tasks or side-effects
-       */
-      const restartCanceller = allStreamsCanceller;
+      currentCanceller.cancel();
+      currentCanceller = new TaskCanceller();
+      currentCanceller.linkToSignal(orchestratorCancelSignal);
 
       /** Remove from the `SegmentSink` all the concerned time ranges. */
       for (const { start, end } of [...undecipherableRanges, ...rangesToRemove]) {
-        // NOTE: This check is **voluntarily** inside the loop, as side-effects
-        // might happen during it
-        if (restartCanceller.isUsed()) {
+        if (orchestratorCancelSignal.isCancelled()) {
           return;
         }
         if (start < end) {
+          if (orchestratorCancelSignal.isCancelled()) {
+            return;
+          }
           await segmentSink.removeBuffer(start, end);
         }
       }
@@ -391,50 +381,25 @@ export default function StreamOrchestrator(
       // to reduce the risk of race conditions where the next observation
       // was going to be emitted synchronously.
       queueMicrotask(() => {
-        if (restartCanceller.signal.isCancelled()) {
+        if (orchestratorCancelSignal.isCancelled()) {
           return;
         }
         const observation = playbackObserver.getReference().getValue();
         if (needsFlushingAfterClean(observation, undecipherableRanges)) {
           // Bind to Period start and end
           callbacks.needsDecipherabilityFlush();
-          if (restartCanceller.isUsed()) {
+          if (orchestratorCancelSignal.isCancelled()) {
             return;
           }
         } else if (needsFlushingAfterClean(observation, rangesToRemove)) {
           callbacks.needsBufferFlush();
-          if (restartCanceller.isUsed()) {
+          if (orchestratorCancelSignal.isCancelled()) {
             return;
           }
         }
 
         const lastPosition = observation.position.getWanted();
-        let newInitialPeriod = manifest.getPeriodForTime(lastPosition);
-        if (newInitialPeriod === undefined) {
-          // If there's no Period for the current position exactly, select the next one
-          newInitialPeriod = manifest.getNextPeriod(lastPosition);
-          log.warn(
-            "Stream",
-            "No Period found for the reloading position, selecting next one instead",
-            {
-              reloadPosition: lastPosition,
-              nextPeriodStart: newInitialPeriod?.start,
-            },
-          );
-        }
-        if (newInitialPeriod === undefined) {
-          // If there's no Period after the current position, select the last one
-          newInitialPeriod = manifest.periods[manifest.periods.length - 1];
-          log.warn(
-            "Stream",
-            "No Period found for of after the reloading position, selecting the last one",
-            {
-              reloadPosition: lastPosition,
-              nextPeriodStart: newInitialPeriod?.start,
-              nextPeriodEnd: newInitialPeriod?.end,
-            },
-          );
-        }
+        const newInitialPeriod = manifest.getPeriodForTime(lastPosition);
         if (newInitialPeriod === undefined) {
           callbacks.error(
             new MediaError(
@@ -505,9 +470,7 @@ export default function StreamOrchestrator(
     } | null = null;
 
     /** Emits when the `PeriodStream` linked to `basePeriod` should be destroyed. */
-    const currentStreamCanceller = new TaskCanceller(
-      "StreamOrchestrator current consecutive Streams " + bufferType,
-    );
+    const currentStreamCanceller = new TaskCanceller();
     currentStreamCanceller.linkToSignal(cancelSignal);
 
     // Stop current PeriodStream when the current position goes over the end of
@@ -537,7 +500,7 @@ export default function StreamOrchestrator(
             manifest,
             period: basePeriod,
           });
-          currentStreamCanceller.cancel("Position ahead of PeriodStream");
+          currentStreamCanceller.cancel();
         }
       },
       { clearSignal: cancelSignal, includeLastObservation: true },
@@ -580,17 +543,17 @@ export default function StreamOrchestrator(
             manifest,
             period: nextStreamInfo.period,
           });
-          nextStreamInfo.canceller.cancel("previous PeriodStream is active");
+          nextStreamInfo.canceller.cancel();
           nextStreamInfo = null;
         }
         consecutivePeriodStreamCb.streamStatusUpdate(value);
       },
       error(err: unknown): void {
         if (nextStreamInfo !== null) {
-          nextStreamInfo.canceller.cancel("previous PeriodStream err");
+          nextStreamInfo.canceller.cancel();
           nextStreamInfo = null;
         }
-        currentStreamCanceller.cancel("PeriodStream err");
+        currentStreamCanceller.cancel();
         consecutivePeriodStreamCb.error(err);
       },
     };
@@ -620,11 +583,9 @@ export default function StreamOrchestrator(
           manifest,
           period: nextStreamInfo.period,
         });
-        nextStreamInfo.canceller.cancel("PeriodStream recreation");
+        nextStreamInfo.canceller.cancel();
       }
-      const nextStreamCanceller = new TaskCanceller(
-        "StreamOrchestrator next PeriodStream " + bufferType,
-      );
+      const nextStreamCanceller = new TaskCanceller();
       nextStreamCanceller.linkToSignal(cancelSignal);
       nextStreamInfo = { canceller: nextStreamCanceller, period: nextPeriod };
       manageConsecutivePeriodStreams(
@@ -675,21 +636,30 @@ export default function StreamOrchestrator(
             }
           }
 
-          // If the next period changed, cancel the next created one if one
-          if (nextStreamInfo !== null) {
-            const newNextPeriod = manifest.getPeriodAfter(basePeriod);
-            if (newNextPeriod === null || nextStreamInfo.period.id !== newNextPeriod.id) {
-              log.warn("Stream", "Destroying next PeriodStream due to manifest update", {
-                bufferType,
-                nextPeriodStart: nextStreamInfo.period.start,
-              });
-              consecutivePeriodStreamCb.periodStreamCleared({
-                type: bufferType,
-                manifest,
-                period: nextStreamInfo.period,
-              });
-              nextStreamInfo.canceller.cancel("Next Period changed");
-              nextStreamInfo = null;
+          if (updates.addedPeriods.length > 0) {
+            // If the next period changed, cancel the next created one if one
+            if (nextStreamInfo !== null) {
+              const newNextPeriod = manifest.getPeriodAfter(basePeriod);
+              if (
+                newNextPeriod === null ||
+                nextStreamInfo.period.id !== newNextPeriod.id
+              ) {
+                log.warn(
+                  "Stream",
+                  "Destroying next PeriodStream due to new one being added",
+                  {
+                    bufferType,
+                    nextPeriodStart: nextStreamInfo.period.start,
+                  },
+                );
+                consecutivePeriodStreamCb.periodStreamCleared({
+                  type: bufferType,
+                  manifest,
+                  period: nextStreamInfo.period,
+                });
+                nextStreamInfo.canceller.cancel();
+                nextStreamInfo = null;
+              }
             }
           }
         },
@@ -710,10 +680,8 @@ export type IStreamOrchestratorOptions = IPeriodStreamOptions & {
 };
 
 /** Callbacks called by the `StreamOrchestrator` on various events. */
-export interface IStreamOrchestratorCallbacks extends Omit<
-  IPeriodStreamCallbacks,
-  "waitingMediaSourceReload"
-> {
+export interface IStreamOrchestratorCallbacks
+  extends Omit<IPeriodStreamCallbacks, "waitingMediaSourceReload"> {
   /**
    * Called when a `PeriodStream` has been removed.
    * This event can be used for clean-up purposes. For example, you are free to

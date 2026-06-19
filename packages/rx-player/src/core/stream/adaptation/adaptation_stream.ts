@@ -68,7 +68,7 @@ export default function AdaptationStream(
   const { manifest, period, adaptation } = content;
 
   /** Allows to cancel everything the `AdaptationStream` is doing. */
-  const adapStreamCanceller = new TaskCanceller("AdaptationStream " + adaptation.type);
+  const adapStreamCanceller = new TaskCanceller();
   adapStreamCanceller.linkToSignal(parentCancelSignal);
 
   /**
@@ -175,7 +175,7 @@ export default function AdaptationStream(
   content.representations.onUpdate(
     (val) => {
       if (cancelCurrentStreams !== undefined) {
-        cancelCurrentStreams.cancel("locked representations changed");
+        cancelCurrentStreams.cancel();
       }
       const newRepIds = content.representations.getValue().representationIds;
 
@@ -187,16 +187,16 @@ export default function AdaptationStream(
         newRepIds,
       );
       representationsList.setValueIfChanged(newRepresentations);
-      const currentStreamCanceller = new TaskCanceller(
-        "AdaptationStream: RepresentationStream Group " + adaptation.type,
-      );
-      cancelCurrentStreams = currentStreamCanceller;
-      currentStreamCanceller.linkToSignal(adapStreamCanceller.signal);
-      onRepresentationsChoiceChange(val, currentStreamCanceller.signal).catch((err) => {
-        if (currentStreamCanceller.isUsed() && TaskCanceller.isCancellationError(err)) {
+      cancelCurrentStreams = new TaskCanceller();
+      cancelCurrentStreams.linkToSignal(adapStreamCanceller.signal);
+      onRepresentationsChoiceChange(val, cancelCurrentStreams.signal).catch((err) => {
+        if (
+          cancelCurrentStreams?.isUsed() === true &&
+          TaskCanceller.isCancellationError(err)
+        ) {
           return;
         }
-        adapStreamCanceller.cancel("RepresentationStream err");
+        adapStreamCanceller.cancel();
         callbacks.error(err);
       });
     },
@@ -213,12 +213,12 @@ export default function AdaptationStream(
    * error or on some cancellation.
    * @param {Object} choice - The last Representations choice that has been
    * made.
-   * @param {Object} repsChoiceCancelSignal - `CancellationSignal` allowing to
-   * cancel everything this function is doing and free all related resources.
+   * @param {Object} fnCancelSignal - `CancellationSignal` allowing to cancel
+   * everything this function is doing and free all related resources.
    */
   async function onRepresentationsChoiceChange(
     choice: IRepresentationsChoice,
-    repsChoiceCancelSignal: CancellationSignal,
+    fnCancelSignal: CancellationSignal,
   ): Promise<void> {
     // First check if we should perform any action regarding what was previously
     // in the buffer
@@ -241,7 +241,7 @@ export default function AdaptationStream(
         return queueMicrotask(() => {
           playbackObserver.listen(
             () => {
-              if (repsChoiceCancelSignal.isCancelled()) {
+              if (fnCancelSignal.isCancelled()) {
                 return;
               }
               const { DELTA_POSITION_AFTER_RELOAD } = config.getCurrent();
@@ -253,7 +253,7 @@ export default function AdaptationStream(
                 stayInPeriod: true,
               });
             },
-            { includeLastObservation: true, clearSignal: repsChoiceCancelSignal },
+            { includeLastObservation: true, clearSignal: fnCancelSignal },
           );
         });
 
@@ -261,13 +261,13 @@ export default function AdaptationStream(
       case "clean-buffer": // Just clean
         for (const range of switchStrat.value) {
           await segmentSink.removeBuffer(range.start, range.end);
-          if (repsChoiceCancelSignal.isCancelled()) {
+          if (fnCancelSignal.isCancelled()) {
             return;
           }
         }
         if (switchStrat.type === "flush-buffer") {
           callbacks.needsBufferFlush();
-          if (repsChoiceCancelSignal.isCancelled()) {
+          if (fnCancelSignal.isCancelled()) {
             return;
           }
         }
@@ -276,7 +276,7 @@ export default function AdaptationStream(
         assertUnreachable(switchStrat);
     }
 
-    recursivelyCreateRepresentationStreams(repsChoiceCancelSignal);
+    recursivelyCreateRepresentationStreams(fnCancelSignal);
   }
 
   /**
@@ -295,9 +295,7 @@ export default function AdaptationStream(
      * terminating and as such the next one might be immediately created
      * recursively.
      */
-    const repStreamTerminatingCanceller = new TaskCanceller(
-      "AdaptationStream: RepresentationStream creation " + adaptation.type,
-    );
+    const repStreamTerminatingCanceller = new TaskCanceller();
     repStreamTerminatingCanceller.linkToSignal(fnCancelSignal);
     const { representation } = estimateRef.getValue();
     if (representation === null) {
@@ -330,10 +328,7 @@ export default function AdaptationStream(
             prevRepresentationBitrate: representation.bitrate,
             newRepresentationBitrate: estimate.representation.bitrate,
           });
-          return terminateCurrentStream.setValue({
-            urgent: true,
-            reason: "Urgent Representation switch",
-          });
+          return terminateCurrentStream.setValue({ urgent: true });
         } else {
           log.info("Stream", "slow Representation switch", {
             bufferType: adaptation.type,
@@ -341,10 +336,7 @@ export default function AdaptationStream(
             prevRepresentationBitrate: representation.bitrate,
             newRepresentationBitrate: estimate.representation.bitrate,
           });
-          return terminateCurrentStream.setValue({
-            urgent: false,
-            reason: "Non-urgent Representation switch",
-          });
+          return terminateCurrentStream.setValue({ urgent: false });
         }
       },
       {
@@ -376,7 +368,7 @@ export default function AdaptationStream(
       inbandEvent: callbacks.inbandEvent,
       warning: callbacks.warning,
       error(err: unknown) {
-        adapStreamCanceller.cancel("RepresentationStream err cb");
+        adapStreamCanceller.cancel();
         callbacks.error(err);
       },
       addedSegment(segmentInfo) {
@@ -386,7 +378,7 @@ export default function AdaptationStream(
         if (repStreamTerminatingCanceller.isUsed()) {
           return; // Already handled
         }
-        repStreamTerminatingCanceller.cancel("RepresentationStream terminating");
+        repStreamTerminatingCanceller.cancel();
         return recursivelyCreateRepresentationStreams(fnCancelSignal);
       },
     };
@@ -408,34 +400,20 @@ export default function AdaptationStream(
    * indicating that the `RepresentationStream` should stop what it's doing.
    * @param {Object} representationStreamCallbacks - Callbacks to call on
    * various `RepresentationStream` events.
-   * @param {Object} globalCancelSignal - `CancellationSignal` which will
-   * immediately clean every resources allocated by this function.
+   * @param {Object} fnCancelSignal - `CancellationSignal` which will abort
+   * anything this function is doing and free allocated resources.
    */
   function createRepresentationStream(
     representation: IRepresentation,
     terminateCurrentStream: IReadOnlySharedReference<ITerminationOrder | null>,
     representationStreamCallbacks: IRepresentationStreamCallbacks,
-    globalCancelSignal: CancellationSignal,
+    fnCancelSignal: CancellationSignal,
   ): void {
     /** Set to `true` if we've encountered an error with this `RepresentationStream` */
     let hasEncounteredError = false;
 
-    /**
-     * Construct a `TaskCanceller`, triggered once the `RepresentationStream` we
-     * will create here announces that it is "terminating" (implies that it is
-     * done loading new data and will clean itself automatically once it has
-     * pushed all loaded segments).
-     *
-     * We keep it distinct from `globalCancelSignal` as the latter's lifetime may
-     * be much much longer than our `RepresentationStream`'s.
-     * Thus it wouldn't be adapted as a canceller for the listeners we're
-     * registering here.
-     */
-    const terminatingCanceller = new TaskCanceller(
-      "RepresentationStream-linked listeners in AdaptationStream - " +
-        `periodStart=${period.start} type=${adaptation.type}`,
-    );
-    terminatingCanceller.linkToSignal(globalCancelSignal);
+    const bufferGoalCanceller = new TaskCanceller();
+    bufferGoalCanceller.linkToSignal(fnCancelSignal);
 
     /** Actually built buffer size, in seconds. */
     const bufferGoal = createMappedReference(
@@ -443,7 +421,7 @@ export default function AdaptationStream(
       (prev) => {
         return getBufferGoal(representation, prev);
       },
-      terminatingCanceller.signal,
+      bufferGoalCanceller.signal,
     );
 
     const maxBufferSize =
@@ -490,21 +468,20 @@ export default function AdaptationStream(
 
           // We wait 4 seconds to let the situation evolve by itself before
           // retrying loading segments with a lower buffer goal
-          // If the `RepresentationStream` was terminating anyway, just exits
-          cancellableSleep(4000, terminatingCanceller.signal)
+          cancellableSleep(4000, fnCancelSignal)
             .then(() => {
               return createRepresentationStream(
                 representation,
                 terminateCurrentStream,
                 representationStreamCallbacks,
-                globalCancelSignal,
+                fnCancelSignal,
               );
             })
             .catch(noop);
         }
       },
       terminating() {
-        terminatingCanceller.cancel("Representation terminating");
+        bufferGoalCanceller.cancel();
         representationStreamCallbacks.terminating();
       },
     });
@@ -523,16 +500,7 @@ export default function AdaptationStream(
         },
       },
       updatedCallbacks,
-      // NOTE: We give the long-lived `globalCancelSignal` here (and not
-      // `terminatingCanceller.signal`) on purpose.
-      // `RepresentationStream` should clean-up themselves automatically based
-      // on their `terminate` parameter.
-      //
-      // This `CancellationSignal` is a killswitch which if triggered too
-      // soon might interrupt some async operations done when this
-      // `RepresentationStream` is terminating: e.g. stop pushing the segments
-      // it has just loaded.
-      globalCancelSignal,
+      fnCancelSignal,
     );
 
     // reload if the Representation disappears from the Manifest
@@ -545,7 +513,7 @@ export default function AdaptationStream(
               if (updated.adaptation === adaptation.id) {
                 for (const rep of updated.removedRepresentations) {
                   if (rep === representation.id) {
-                    if (terminatingCanceller.isUsed()) {
+                    if (fnCancelSignal.isCancelled()) {
                       return;
                     }
                     return callbacks.waitingMediaSourceReload({
@@ -563,7 +531,7 @@ export default function AdaptationStream(
           }
         }
       },
-      terminatingCanceller.signal,
+      fnCancelSignal,
     );
   }
 
@@ -585,7 +553,7 @@ export default function AdaptationStream(
       // When `wba` is equal to `Infinity`, dividing it will still make it equal
       // to `Infinity`. To make the `bufferGoalRatio` still have an effect, we
       // just starts from a `wba` set to the high value of 5 minutes.
-      return 5 * 60 * bufferGoalRatio;
+      return 5 * 60 * 1000 * bufferGoalRatio;
     }
     return wba * bufferGoalRatio;
   }

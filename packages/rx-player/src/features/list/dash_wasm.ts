@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-import initializeCoreEntry from "../../core/entry";
 import type { IFeaturesObject } from "../../features/types";
-import { MonoThreadCoreInterface } from "../../main_thread/core_interface/monothread";
 import MediaSourceContentInitializer from "../../main_thread/init/media_source_content_initializer";
 import type { IDashWasmParserOptions } from "../../parsers/manifest/dash/wasm-parser";
 import DashWasmParser from "../../parsers/manifest/dash/wasm-parser";
@@ -29,11 +27,7 @@ const dashWasmFeature = {
       features.transports.dash = dash;
     }
     features.dashParsers.wasm = dashWasmParser;
-    features.monothread = {
-      init: MediaSourceContentInitializer,
-      coreInterface: MonoThreadCoreInterface,
-      initializeCoreEntry,
-    };
+    features.mainThreadMediaSourceInit = MediaSourceContentInitializer;
   },
 
   initialize(opts: IDashWasmParserOptions): Promise<void> {

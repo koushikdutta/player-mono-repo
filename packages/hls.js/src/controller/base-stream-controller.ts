@@ -10,13 +10,11 @@ import { ErrorDetails, ErrorTypes } from '../errors';
 import { Events } from '../events';
 import {
   type Fragment,
-  fragmentsAreEqual,
   isMediaFragment,
   type MediaFragment,
-  mediaFragmentsAreEqual,
   type Part,
 } from '../loader/fragment';
-import FragmentLoader, { getAESAdjustments } from '../loader/fragment-loader';
+import FragmentLoader from '../loader/fragment-loader';
 import TaskLoop from '../task-loop';
 import { PlaylistLevelType } from '../types/loader';
 import { ChunkMetadata } from '../types/transmuxer';
@@ -41,12 +39,10 @@ import {
   getPartWith,
   updateFragPTSDTS,
 } from '../utils/level-helper';
-import { estimatedAudioBitrate } from '../utils/mediacapabilities-helper';
 import { appendUint8Array } from '../utils/mp4-tools';
-import { timeRangesToString } from '../utils/time-ranges';
-import type { HlsConfig } from '../config';
+import TimeRanges from '../utils/time-ranges';
 import type { FragmentTracker } from './fragment-tracker';
-import type { HlsAssetPlayer } from './interstitial-player';
+import type { HlsConfig } from '../config';
 import type TransmuxerInterface from '../demux/transmuxer-interface';
 import type Hls from '../hls';
 import type {
@@ -104,7 +100,6 @@ export default class BaseStreamController
 
   protected fragPrevious: MediaFragment | null = null;
   protected fragCurrent: Fragment | null = null;
-  protected fragPlaying: MediaFragment | null = null;
   protected fragmentTracker: FragmentTracker;
   protected transmuxer: TransmuxerInterface | null = null;
   protected _state: (typeof State)[keyof typeof State] = State.STOPPED;
@@ -115,12 +110,11 @@ export default class BaseStreamController
   protected bitrateTest: boolean = false;
   protected lastCurrentTime: number = 0;
   protected nextLoadPosition: number = 0;
-  protected startPosition: number = -1;
+  protected startPosition: number = 0;
   protected startTimeOffset: number | null = null;
   protected retryDate: number = 0;
   protected levels: Array<Level> | null = null;
   protected fragmentLoader: FragmentLoader;
-  protected initFragmentLoader: FragmentLoader;
   protected keyLoader: KeyLoader;
   protected levelLastLoaded: Level | null = null;
   protected startFragRequested: boolean = false;
@@ -141,7 +135,6 @@ export default class BaseStreamController
     this.playlistType = playlistType;
     this.hls = hls;
     this.fragmentLoader = new FragmentLoader(hls.config);
-    this.initFragmentLoader = new FragmentLoader(hls.config);
     this.keyLoader = keyLoader;
     this.fragmentTracker = fragmentTracker;
     this.config = hls.config;
@@ -179,7 +172,6 @@ export default class BaseStreamController
       return;
     }
     this.fragmentLoader.abort();
-    this.initFragmentLoader.abort();
     this.keyLoader.abort(this.playlistType);
     const frag = this.fragCurrent;
     if (frag?.loader) {
@@ -197,12 +189,6 @@ export default class BaseStreamController
   public get startPositionValue(): number {
     const { nextLoadPosition, startPosition } = this;
     if (startPosition === -1 && nextLoadPosition) {
-      const details = this.getLevelDetails();
-      if (details?.live) {
-        const liveSyncPosition = this.hls.liveSyncPosition;
-        const liveStart = liveSyncPosition || details.fragmentStart;
-        return liveStart + this.timelineOffset;
-      }
       return nextLoadPosition;
     }
     return startPosition;
@@ -211,34 +197,6 @@ export default class BaseStreamController
   public get bufferingEnabled(): boolean {
     return this.buffering;
   }
-
-  /**
-   * Get backtrack fragment. Returns null in base class.
-   * Override in stream-controller to return actual backtrack fragment.
-   */
-  protected get backtrackFragment(): Fragment | undefined {
-    return undefined;
-  }
-
-  /**
-   * Set backtrack fragment. No-op in base class.
-   * Override in stream-controller to set actual backtrack fragment.
-   */
-  protected set backtrackFragment(_value: Fragment | undefined) {}
-
-  /**
-   * Get could backtrack flag. Returns false in base class.
-   * Override in stream-controller to return actual value.
-   */
-  protected get couldBacktrack(): boolean {
-    return false;
-  }
-
-  /**
-   * Set could backtrack flag. No-op in base class.
-   * Override in stream-controller to set actual value.
-   */
-  protected set couldBacktrack(_value: boolean) {}
 
   public pauseBuffering() {
     this.buffering = false;
@@ -307,9 +265,9 @@ export default class BaseStreamController
       return lastPartBuffered;
     }
 
-    const lastFragment =
-      levelDetails.fragments[levelDetails.fragments.length - 1];
-    return this.fragmentTracker.isEndListAppended(lastFragment.type);
+    const playlistType =
+      levelDetails.fragments[levelDetails.fragments.length - 1].type;
+    return this.fragmentTracker.isEndListAppended(playlistType);
   }
 
   public getLevelDetails(): LevelDetails | undefined {
@@ -346,7 +304,6 @@ export default class BaseStreamController
     event: Events.MEDIA_DETACHING,
     data: MediaDetachingData,
   ) {
-    this.fragPlaying = null;
     const transferringMedia = !!data.transferMedia;
     const media = this.media;
     if (media === null) {
@@ -361,6 +318,9 @@ export default class BaseStreamController
     removeEventListener(media, 'seeking', this.onMediaSeeking);
     removeEventListener(media, 'ended', this.onMediaEnded);
 
+    if (this.keyLoader && !transferringMedia) {
+      this.keyLoader.detach();
+    }
     this.media = this.mediaBuffer = null;
     this.loopSn = undefined;
     if (transferringMedia) {
@@ -375,13 +335,8 @@ export default class BaseStreamController
 
   protected onManifestLoading() {
     this.initPTS = [];
-    this.fragPlaying =
-      this.levels =
-      this.levelLastLoaded =
-      this.fragCurrent =
-        null;
-    this.lastCurrentTime = 0;
-    this.startPosition = -1;
+    this.levels = this.levelLastLoaded = this.fragCurrent = null;
+    this.lastCurrentTime = this.startPosition = 0;
     this.startFragRequested = false;
   }
 
@@ -395,12 +350,12 @@ export default class BaseStreamController
       currentTime,
       config.maxBufferHole,
     );
-    const fowardBuffer = bufferInfo.len;
+    const noFowardBuffer = !bufferInfo.len;
 
     this.log(
       `Media seeking to ${
-        currentTime
-      }, state: ${state}, ${!fowardBuffer ? 'out of' : 'in'} buffer`,
+        Number.isFinite(currentTime) ? currentTime.toFixed(3) : currentTime
+      }, state: ${state}, ${noFowardBuffer ? 'out of' : 'in'} buffer`,
     );
 
     if (this.state === State.ENDED) {
@@ -413,27 +368,21 @@ export default class BaseStreamController
         fragCurrent.start + fragCurrent.duration + tolerance;
       // if seeking out of buffered range or into new one
       if (
-        !fowardBuffer ||
+        noFowardBuffer ||
         fragEndOffset < bufferInfo.start ||
         fragStartOffset > bufferInfo.end
       ) {
-        const beforeFragment = currentTime < fragStartOffset;
         const pastFragment = currentTime > fragEndOffset;
         // if the seek position is outside the current fragment range
-        if (beforeFragment || pastFragment) {
-          // Only abort an active fragment load if the seek is past the fragment or the fragment isn't nearly downloaded
-          if (
-            fragCurrent.loader &&
-            (pastFragment || !this.isFragmentNearlyDownloaded(fragCurrent))
-          ) {
+        if (currentTime < fragStartOffset || pastFragment) {
+          if (pastFragment && fragCurrent.loader) {
             this.log(
-              `Cancelling fragment load for seek (sn: ${fragCurrent.sn}) - ${beforeFragment ? 'backward' : 'forward'} seek`,
+              `Cancelling fragment load for seek (sn: ${fragCurrent.sn})`,
             );
             fragCurrent.abortRequests();
             this.resetLoadingState();
-          } else {
-            this.fragPrevious = null;
           }
+          this.fragPrevious = null;
         }
       }
     }
@@ -461,7 +410,9 @@ export default class BaseStreamController
         );
         if (shouldLoadParts) {
           this.log(
-            `LL-Part loading ON after seeking to ${currentTime} with buffer @${bufferEnd}`,
+            `LL-Part loading ON after seeking to ${currentTime.toFixed(
+              2,
+            )} with buffer @${bufferEnd.toFixed(2)}`,
           );
           this.loadingParts = shouldLoadParts;
         }
@@ -469,18 +420,17 @@ export default class BaseStreamController
     }
 
     // in case seeking occurs although no media buffered, adjust startPosition and nextLoadPosition to seek target
-    const bufferEmpty = !BufferHelper.isBuffered(media, currentTime);
-    if (!this.hls.hasEnoughToStart || bufferEmpty) {
+    if (!this.hls.hasEnoughToStart) {
       this.log(
-        `Setting ${bufferEmpty ? 'startPosition' : 'nextLoadPosition'} to ${currentTime} for seek without enough to start`,
+        `Setting ${noFowardBuffer ? 'startPosition' : 'nextLoadPosition'} to ${currentTime} for seek without enough to start`,
       );
       this.nextLoadPosition = currentTime;
-      if (bufferEmpty) {
+      if (noFowardBuffer) {
         this.startPosition = currentTime;
       }
     }
 
-    if (fowardBuffer < 1 && this.state === State.IDLE) {
+    if (noFowardBuffer && this.state === State.IDLE) {
       // Async tick to speed up processing
       this.tickImmediate();
     }
@@ -515,9 +465,6 @@ export default class BaseStreamController
     if (this.fragmentLoader) {
       this.fragmentLoader.destroy();
     }
-    if (this.initFragmentLoader) {
-      this.initFragmentLoader.destroy();
-    }
     if (this.keyLoader) {
       this.keyLoader.destroy();
     }
@@ -525,11 +472,14 @@ export default class BaseStreamController
       this.decrypter.destroy();
     }
 
-    //@ts-ignore
-    this.hls = this.decrypter = this.keyLoader = null;
-    //@ts-ignore
-    this.fragmentLoader = this.initFragmentLoader = this.fragmentTracker = null;
-
+    this.hls =
+      this.log =
+      this.warn =
+      this.decrypter =
+      this.keyLoader =
+      this.fragmentLoader =
+      this.fragmentTracker =
+        null as any;
     super.onHandlerDestroyed();
   }
 
@@ -555,17 +505,12 @@ export default class BaseStreamController
         this.warn(
           `${frag.type} sn: ${frag.sn}${
             data.part ? ' part: ' + data.part.index : ''
-          } of ${this.fragInfo(frag, false, data.part)} was dropped during download.`,
+          } of ${this.fragInfo(frag, false, data.part)}) was dropped during download.`,
         );
         this.fragmentTracker.removeFragment(frag);
         return;
       }
-      const chunkCount = ++frag.stats.chunkCount;
-      this.log(
-        `load progress ${frag.type} sn: ${frag.sn}${
-          data.part ? ' part: ' + data.part.index : ''
-        } of ${this.fragInfo(frag, false, data.part)} chunk: ${chunkCount}`,
-      );
+      frag.stats.chunkCount++;
       this._handleFragmentLoadProgress(data);
     };
 
@@ -590,7 +535,7 @@ export default class BaseStreamController
 
         if ('payload' in data) {
           this.log(
-            `Loaded ${frag.type} sn: ${frag.sn} of ${this.playlistLabel()} ${frag.level} (bytes ${frag.stats.loaded})`,
+            `Loaded ${frag.type} sn: ${frag.sn} of ${this.playlistLabel()} ${frag.level}`,
           );
           this.hls.trigger(Events.FRAG_LOADED, data);
         }
@@ -602,9 +547,7 @@ export default class BaseStreamController
         if (this.state === State.STOPPED || this.state === State.ERROR) {
           return;
         }
-        this.log(
-          `Frag error ${fragment.type} sn:${fragment.sn} cc:${fragment.cc}: ${reason?.message || reason}`,
-        );
+        this.warn(`Frag error: ${reason?.message || reason}`);
         this.resetFragmentLoading(fragment);
       });
   }
@@ -624,7 +567,9 @@ export default class BaseStreamController
         bufferedInfo ? bufferedInfo.len : this.config.maxBufferLength,
       );
       // If backtracking, always remove from the tracker without reducing max buffer length
-      const backtrackFragment = this.backtrackFragment as Fragment | undefined;
+      const backtrackFragment = (this as any).backtrackFragment as
+        | Fragment
+        | undefined;
       const backtracked = backtrackFragment
         ? (frag.sn as number) - (backtrackFragment.sn as number)
         : 0;
@@ -654,26 +599,8 @@ export default class BaseStreamController
   protected checkLiveUpdate(details: LevelDetails) {
     if (details.updated && !details.live) {
       // Live stream ended, update fragment tracker
-      const fragmentTracker = this.fragmentTracker;
       const lastFragment = details.fragments[details.fragments.length - 1];
-      if (
-        lastFragment.endList &&
-        !fragmentTracker.isEndListAppended(this.playlistType)
-      ) {
-        // When a live playlist transitions to VOD (ENDLIST added), the last
-        // fragment in the updated playlist has endList=true but the fragment
-        // tracker entity was created before ENDLIST was known. Check if the
-        // last fragment is actually buffered even though endListFragments
-        // was never populated for it. (#7770)
-        const fragmentAtEnd = fragmentTracker.getPartialFragment(
-          lastFragment.end,
-        );
-        if (fragmentAtEnd) {
-          fragmentTracker.removeFragment(fragmentAtEnd);
-          fragmentTracker.fragBuffered(lastFragment, true);
-        }
-      }
-      fragmentTracker.detectPartialFragments({
+      this.fragmentTracker.detectPartialFragments({
         frag: lastFragment,
         part: null,
         stats: lastFragment.stats,
@@ -708,24 +635,18 @@ export default class BaseStreamController
     this.hls.trigger(Events.BUFFER_FLUSHING, flushScope);
   }
 
-  protected _loadInitSegment(initFrag: Fragment): Promise<void> {
-    const { hls } = this;
-    this.initFragmentLoader.abort();
-    hls.trigger(Events.FRAG_LOADING, { frag: initFrag, targetBufferTime: 0 });
-    return this.initFragmentLoader
-      .load(initFrag)
+  protected _loadInitSegment(fragment: Fragment, level: Level) {
+    this._doFragLoad(fragment, level)
       .then((data) => {
         const frag = data?.frag;
-        if (
-          !frag ||
-          !fragmentsAreEqual(frag, this.fragCurrent?.initSegment) ||
-          !this.levels
-        ) {
+        if (!frag || this.fragContextChanged(frag) || !this.levels) {
           throw new Error('init load aborted');
         }
+
         return data;
       })
       .then((data: FragLoadedData) => {
+        const { hls } = this;
         const { frag, payload } = data;
         const decryptData = frag.decryptdata;
 
@@ -739,18 +660,12 @@ export default class BaseStreamController
         ) {
           const startTime = self.performance.now();
           // decrypt init segment data
-          const { decryptRange } = getAESAdjustments(
-            frag,
-            null,
-            this.iframesOnly,
-          );
           return this.decrypter
             .decrypt(
               new Uint8Array(payload),
               decryptData.key.buffer,
               decryptData.iv.buffer,
               getAesModeFromFullSegmentMethod(decryptData.method),
-              decryptRange,
             )
             .catch((err) => {
               hls.trigger(Events.ERROR, {
@@ -761,14 +676,12 @@ export default class BaseStreamController
                 reason: err.message,
                 frag,
               });
-              this.fragmentLoader.abort();
               throw err;
             })
             .then((decryptedData) => {
               const endTime = self.performance.now();
               hls.trigger(Events.FRAG_DECRYPTED, {
                 frag,
-                part: null,
                 payload: decryptedData,
                 stats: {
                   tstart: startTime,
@@ -780,46 +693,29 @@ export default class BaseStreamController
             });
         }
         return this.completeInitSegmentLoad(data);
+      })
+      .catch((reason) => {
+        if (this.state === State.STOPPED || this.state === State.ERROR) {
+          return;
+        }
+        this.warn(reason);
+        this.resetFragmentLoading(fragment);
       });
   }
 
   private completeInitSegmentLoad(data: FragLoadedData) {
+    const { levels } = this;
+    if (!levels) {
+      throw new Error('init load aborted, missing levels');
+    }
     const stats = data.frag.stats;
+    if (this.state !== State.STOPPED) {
+      this.state = State.IDLE;
+    }
     data.frag.data = new Uint8Array(data.payload);
     stats.parsing.start = stats.buffering.start = self.performance.now();
     stats.parsing.end = stats.buffering.end = self.performance.now();
-  }
-
-  private loadInitSegmentIfNeeded(
-    mediaFrag: Fragment,
-  ): Promise<void> | undefined {
-    const { initSegment } = mediaFrag;
-    if (
-      !this.bitrateTest &&
-      isMediaFragment(mediaFrag) &&
-      initSegment &&
-      !initSegment.data
-    ) {
-      const initPromise =
-        initSegment.encrypted && !initSegment.decryptdata?.key
-          ? this.keyLoader
-              .load(initSegment)
-              .then(() => this._loadInitSegment(initSegment))
-          : this._loadInitSegment(initSegment);
-
-      return initPromise.catch((reason: LoadError | Error) => {
-        if (this.state === State.STOPPED || this.state === State.ERROR) {
-          throw reason;
-        }
-        if ('data' in reason) {
-          reason.data.frag = mediaFrag;
-          this.fragmentLoader.abort();
-          this.handleFragLoadError(reason);
-        }
-        this.resetFragmentLoading(mediaFrag);
-        throw reason;
-      });
-    }
+    this.tick();
   }
 
   protected unhandledEncryptionError(
@@ -859,7 +755,12 @@ export default class BaseStreamController
 
   protected fragContextChanged(frag: Fragment | null) {
     const { fragCurrent } = this;
-    return !frag || !fragmentsAreEqual(frag, fragCurrent);
+    return (
+      !frag ||
+      !fragCurrent ||
+      frag.sn !== fragCurrent.sn ||
+      frag.level !== fragCurrent.level
+    );
   }
 
   protected fragBufferedComplete(frag: Fragment, part: Part | null) {
@@ -869,7 +770,7 @@ export default class BaseStreamController
         part ? ' part: ' + part.index : ''
       } of ${this.fragInfo(frag, false, part)} > buffer:${
         media
-          ? timeRangesToString(BufferHelper.getBuffered(media))
+          ? TimeRanges.toString(BufferHelper.getBuffered(media))
           : '(detached)'
       })`,
     );
@@ -883,15 +784,11 @@ export default class BaseStreamController
         }
       }
       const level = this.levels?.[frag.level];
-      if (
-        level?.fragmentError &&
-        (part || this.fragmentTracker.getState(frag) !== FragmentState.PARTIAL)
-      ) {
+      if (level?.fragmentError) {
         this.log(
           `Resetting level fragment error count of ${level.fragmentError} on frag buffered`,
         );
         level.fragmentError = 0;
-        frag.stats.retry = 0;
       }
     }
     this.state = State.IDLE;
@@ -902,29 +799,19 @@ export default class BaseStreamController
     if (!transmuxer) {
       return;
     }
-    const frag = fragLoadedEndData.frag as MediaFragment;
-    const { part, partsLoaded } = fragLoadedEndData;
+    const { frag, part, partsLoaded } = fragLoadedEndData;
     // If we did not load parts, or loaded all parts, we have complete (not partial) fragment data
     const complete =
       !partsLoaded ||
       partsLoaded.length === 0 ||
       partsLoaded.some((fragLoaded) => !fragLoaded);
-    const { decryptRange } = getAESAdjustments(frag, part);
     const chunkMeta = new ChunkMetadata(
       frag.level,
-      frag.sn,
+      frag.sn as number,
       frag.stats.chunkCount + 1,
       0,
       part ? part.index : -1,
       !complete,
-      frag.duration,
-      this.iframesOnly,
-      decryptRange,
-    );
-    this.log(
-      `load complete ${frag.type} sn: ${frag.sn}${
-        part ? ' part: ' + part.index : ''
-      } of ${this.fragInfo(frag, false, part)}`,
     );
     transmuxer.flush(chunkMeta);
   }
@@ -933,46 +820,8 @@ export default class BaseStreamController
     frag: PartsLoadedData | FragLoadedData,
   ) {}
 
-  private loadKeyFor(
-    frag: MediaFragment,
-    details: LevelDetails,
-    initDataPromise?: Promise<void>,
-  ): Promise<KeyLoadedData | void> | null {
-    let keyLoadingPromise: Promise<KeyLoadedData | void> | null = null;
-    if (frag.encrypted && !frag.decryptdata?.key) {
-      this.log(
-        `Loading key for ${frag.sn} of [${details.startSN}-${details.endSN}], ${this.playlistLabel()} ${frag.level}`,
-      );
-      this.state = State.KEY_LOADING;
-      keyLoadingPromise = this.keyLoader
-        .load(frag, initDataPromise)
-        .then((keyLoadedData) => {
-          if (!this.fragContextChanged(keyLoadedData.frag)) {
-            this.hls.trigger(Events.KEY_LOADED, keyLoadedData);
-            if (this.state === State.KEY_LOADING) {
-              this.state = State.IDLE;
-            }
-            return keyLoadedData;
-          }
-        });
-      this.hls.trigger(Events.KEY_LOADING, { frag });
-    } else if (!frag.encrypted) {
-      keyLoadingPromise = this.keyLoader.loadClear(
-        frag,
-        details.encryptedFragments,
-        this.startFragRequested,
-      );
-      if (keyLoadingPromise) {
-        this.log(
-          `[eme] blocking frag sn: ${frag.sn} load until media-keys acquired`,
-        );
-      }
-    }
-    return keyLoadingPromise;
-  }
-
   protected _doFragLoad(
-    frag: MediaFragment,
+    frag: Fragment,
     level: Level,
     targetBufferTime: number | null = null,
     progressCallback?: FragmentLoadProgressCallback,
@@ -985,8 +834,43 @@ export default class BaseStreamController
       );
     }
 
+    let keyLoadingPromise: Promise<KeyLoadedData | void> | null = null;
+    if (frag.encrypted && !frag.decryptdata?.key) {
+      this.log(
+        `Loading key for ${frag.sn} of [${details.startSN}-${details.endSN}], ${this.playlistLabel()} ${frag.level}`,
+      );
+      this.state = State.KEY_LOADING;
+      this.fragCurrent = frag;
+      keyLoadingPromise = this.keyLoader.load(frag).then((keyLoadedData) => {
+        if (!this.fragContextChanged(keyLoadedData.frag)) {
+          this.hls.trigger(Events.KEY_LOADED, keyLoadedData);
+          if (this.state === State.KEY_LOADING) {
+            this.state = State.IDLE;
+          }
+          return keyLoadedData;
+        }
+      });
+      this.hls.trigger(Events.KEY_LOADING, { frag });
+      if ((this.fragCurrent as Fragment | null) === null) {
+        this.log(`context changed in KEY_LOADING`);
+        return Promise.resolve(null);
+      }
+    } else if (!frag.encrypted) {
+      keyLoadingPromise = this.keyLoader.loadClear(
+        frag,
+        details.encryptedFragments,
+        this.startFragRequested,
+      );
+      if (keyLoadingPromise) {
+        this.log(`[eme] blocking frag load until media-keys acquired`);
+      }
+    }
+
     const fragPrevious = this.fragPrevious;
-    if (!mediaFragmentsAreEqual(frag, fragPrevious)) {
+    if (
+      isMediaFragment(frag) &&
+      (!fragPrevious || frag.sn !== fragPrevious.sn)
+    ) {
       const shouldLoadParts = this.shouldLoadParts(level.details, frag.end);
       if (shouldLoadParts !== this.loadingParts) {
         this.log(
@@ -998,7 +882,7 @@ export default class BaseStreamController
       }
     }
     targetBufferTime = Math.max(frag.start, targetBufferTime || 0);
-    if (this.loadingParts) {
+    if (this.loadingParts && isMediaFragment(frag)) {
       const partList = details.partList;
       if (partList && progressCallback) {
         if (targetBufferTime > details.fragmentEnd && details.fragmentHint) {
@@ -1008,42 +892,22 @@ export default class BaseStreamController
         if (partIndex > -1) {
           const part = partList[partIndex];
           frag = this.fragCurrent = part.fragment;
-          if (
-            !mediaFragmentsAreEqual(frag, fragPrevious) &&
-            !this.shouldLoadParts(level.details, frag.end)
-          ) {
-            this.log(
-              `LL-Part loading OFF @${this.playhead} next part: ${this.fragInfo(frag, false, part)}`,
-            );
-            this.loadingParts = false;
-            return Promise.resolve(null);
-          }
-          if (!this.filterReplacedPrimary(part, level.details)) {
-            return Promise.resolve(null);
-          }
-          const keyLoadingPromise = this.loadKeyFor(frag, details);
-          if (this.fragContextChanged(frag)) {
-            return Promise.resolve(null);
-          }
           this.log(
-            `Loading ${frag.type} sn: ${frag.sn} part: ${part.index} (${partIndex}/${partList.length - 1}) of ${this.fragInfo(frag, false, part)} cc: ${
+            `Loading ${frag.type} sn: ${frag.sn} part: ${part.index} (${partIndex}/${partList.length - 1}) of ${this.fragInfo(frag, false, part)}) cc: ${
               frag.cc
-            } [${details.startSN}-${details.endSN}], target: ${targetBufferTime}${
-              part.byteRange.length ? ` range:${part.byteRange.join('-')}` : ''
-            }`,
+            } [${details.startSN}-${details.endSN}], target: ${parseFloat(
+              targetBufferTime.toFixed(3),
+            )}`,
           );
           this.nextLoadPosition = part.start + part.duration;
           this.state = State.FRAG_LOADING;
           let result: Promise<PartsLoadedData | FragLoadedData | null>;
-          const initDataPromise = this.loadInitSegmentIfNeeded(frag);
-          if (keyLoadingPromise || initDataPromise) {
-            const useKeyLoader = !!keyLoadingPromise;
-            result = Promise.all([keyLoadingPromise, initDataPromise])
-              .then(([keyLoadedData]) => {
+          if (keyLoadingPromise) {
+            result = keyLoadingPromise
+              .then((keyLoadedData) => {
                 if (
-                  useKeyLoader &&
-                  (!keyLoadedData ||
-                    this.fragContextChanged(keyLoadedData.frag))
+                  !keyLoadedData ||
+                  this.fragContextChanged(keyLoadedData.frag)
                 ) {
                   return null;
                 }
@@ -1086,9 +950,11 @@ export default class BaseStreamController
       }
     }
 
-    if (this.loadingParts) {
+    if (isMediaFragment(frag) && this.loadingParts) {
       this.log(
-        `LL-Part loading OFF after next part miss @${targetBufferTime} Check buffer at sn: ${frag.sn} loaded parts: ${details.partList?.filter((p) => p.loaded).map((p) => `[${p.start}-${p.end}]`)}`,
+        `LL-Part loading OFF after next part miss @${targetBufferTime.toFixed(
+          2,
+        )} Check buffer at sn: ${frag.sn} loaded parts: ${details.partList?.filter((p) => p.loaded).map((p) => `[${p.start}-${p.end}]`)}`,
       );
       this.loadingParts = false;
     } else if (!frag.url) {
@@ -1096,28 +962,10 @@ export default class BaseStreamController
       return Promise.resolve(null);
     }
 
-    if (!this.filterReplacedPrimary(frag, level.details)) {
-      return Promise.resolve(null);
-    }
-    // Start the init segment load before the key load so that EME key
-    // patching from tenc (KeyLoader.loadKeyEME) has the data it needs
-    // before the license request is generated (#7796).
-    const initDataPromise = this.loadInitSegmentIfNeeded(frag);
-    const keyLoadingPromise = this.loadKeyFor(frag, details, initDataPromise);
-    if (this.fragContextChanged(frag)) {
-      this.log(
-        `Context changed in KEY_LOADING sn: ${frag.sn} ${frag.relurl} > ${this.fragCurrent?.relurl}`,
-      );
-      initDataPromise?.catch(() => null);
-      keyLoadingPromise?.catch(() => null);
-      return Promise.resolve(null);
-    }
     this.log(
-      `Loading ${frag.type} sn: ${frag.sn} of ${this.fragInfo(frag, false)} cc: ${frag.cc} ${
+      `Loading ${frag.type} sn: ${frag.sn} of ${this.fragInfo(frag, false)}) cc: ${frag.cc} ${
         '[' + details.startSN + '-' + details.endSN + ']'
-      }, target: ${targetBufferTime}${
-        frag.byteRange.length ? ` range:${frag.byteRange.join('-')}` : ''
-      }`,
+      }, target: ${parseFloat(targetBufferTime.toFixed(3))}`,
     );
     // Don't update nextLoadPosition for fragments which are not buffered
     if (Number.isFinite(frag.sn as number) && !this.bitrateTest) {
@@ -1128,7 +976,6 @@ export default class BaseStreamController
     // Load key before streaming fragment data
     const dataOnProgress =
       this.config.progressive && frag.type !== PlaylistLevelType.SUBTITLE;
-
     let result: Promise<PartsLoadedData | FragLoadedData | null>;
     if (dataOnProgress && keyLoadingPromise) {
       result = keyLoadingPromise
@@ -1136,12 +983,7 @@ export default class BaseStreamController
           if (!keyLoadedData || this.fragContextChanged(keyLoadedData.frag)) {
             return null;
           }
-          return this.fragmentLoader.load(
-            frag,
-            this.iframesOnly,
-            progressCallback,
-            initDataPromise,
-          );
+          return this.fragmentLoader.load(frag, progressCallback);
         })
         .catch((error) => this.handleFragLoadError(error));
     } else {
@@ -1150,12 +992,9 @@ export default class BaseStreamController
       result = Promise.all([
         this.fragmentLoader.load(
           frag,
-          this.iframesOnly,
           dataOnProgress ? progressCallback : undefined,
-          dataOnProgress ? initDataPromise : undefined,
         ),
         keyLoadingPromise,
-        initDataPromise,
       ])
         .then(([fragLoadedData]) => {
           if (!dataOnProgress && progressCallback) {
@@ -1171,10 +1010,7 @@ export default class BaseStreamController
         new Error(`frag load aborted, context changed in FRAG_LOADING`),
       );
     }
-
-    return Promise.all([result, initDataPromise]).then(
-      ([fragData]) => fragData,
-    );
+    return result;
   }
 
   private doFragPartsLoad(
@@ -1267,7 +1103,7 @@ export default class BaseStreamController
       this.log(
         `LL-Part loading ${
           shouldLoadParts ? 'ON' : 'OFF'
-        } after parsing segment ending @${frag.end}`,
+        } after parsing segment ending @${frag.end.toFixed(2)}`,
       );
       this.loadingParts = shouldLoadParts;
     }
@@ -1282,14 +1118,20 @@ export default class BaseStreamController
       if (!details) {
         return this.loadingParts;
       }
-      if (details.partList && !this.iframesOnly) {
+      if (details.partList) {
         // Buffer must be ahead of first part + duration of parts after last segment
         // and playback must be at or past segment adjacent to part list
         const firstPart = details.partList[0];
+        // Loading of VTT subtitle parts is not implemented in subtitle-stream-controller (#7460)
+        if (firstPart.fragment.type === PlaylistLevelType.SUBTITLE) {
+          return false;
+        }
         const safePartStart =
           firstPart.end + (details.fragmentHint?.duration || 0);
         if (bufferEnd >= safePartStart) {
-          const playhead = this.playhead;
+          const playhead = this.hls.hasEnoughToStart
+            ? this.media?.currentTime || this.lastCurrentTime
+            : this.getLoadPosition();
           if (playhead > firstPart.start - firstPart.fragment.duration) {
             return true;
           }
@@ -1336,10 +1178,6 @@ export default class BaseStreamController
   ) {
     if (this.state !== State.PARSING) {
       return;
-    }
-
-    if (isMediaFragment(frag) && !this.fragContextChanged(frag)) {
-      this.fragPrevious = frag;
     }
 
     const { data1, data2 } = data;
@@ -1409,7 +1247,10 @@ export default class BaseStreamController
     bufferable: Bufferable | null,
     type: PlaylistLevelType,
   ): BufferInfo | null {
-    const pos = this.playhead;
+    const pos = this.getLoadPosition();
+    if (!Number.isFinite(pos)) {
+      return null;
+    }
     const backwardSeek = this.lastCurrentTime > pos;
     const maxBufferHole =
       backwardSeek || this.media?.paused ? 0 : this.config.maxBufferHole;
@@ -1454,33 +1295,11 @@ export default class BaseStreamController
     return Math.min(maxBufLen, config.maxMaxBufferLength);
   }
 
-  protected exceedsMaxBuffer(
-    bufferInfo: BufferInfo,
-    maxBufLen: number,
-    selected: Fragment,
-  ): boolean {
-    const nextStart = bufferInfo.nextStart;
-    if (nextStart && selected.start > nextStart) {
-      const bufferedRanges = bufferInfo.buffered;
-      if (bufferedRanges) {
-        let fullBufferLength = bufferInfo.len;
-        const bufferedIndex = bufferInfo.bufferedIndex;
-        for (let i = bufferedRanges.length - 1; i > bufferedIndex; i--) {
-          if (bufferedRanges[i].start < selected.start) {
-            fullBufferLength += bufferedRanges[i].end - bufferedRanges[i].start;
-          }
-        }
-        return fullBufferLength >= maxBufLen;
-      }
-    }
-    return false;
-  }
-
   protected reduceMaxBufferLength(threshold: number, fragDuration: number) {
     const config = this.config;
     const minLength = Math.max(
       Math.min(threshold - fragDuration, config.maxBufferLength),
-      fragDuration / 2,
+      fragDuration,
     );
     const reducedLength = Math.max(
       threshold - fragDuration * 3,
@@ -1496,9 +1315,12 @@ export default class BaseStreamController
     return false;
   }
 
-  protected getAppendedFrag(position: number): MediaFragment | null {
+  protected getAppendedFrag(
+    position: number,
+    playlistType: PlaylistLevelType = PlaylistLevelType.MAIN,
+  ): Fragment | null {
     const fragOrPart = (this.fragmentTracker as any)
-      ? this.fragmentTracker.getAppendedFrag(position, this.playlistType)
+      ? this.fragmentTracker.getAppendedFrag(position, playlistType)
       : null;
     if (fragOrPart && 'fragment' in fragOrPart) {
       return fragOrPart.fragment;
@@ -1509,7 +1331,7 @@ export default class BaseStreamController
   protected getNextFragment(
     pos: number,
     levelDetails: LevelDetails,
-  ): MediaFragment | null {
+  ): Fragment | null {
     const fragments = levelDetails.fragments;
     const fragLen = fragments.length;
 
@@ -1519,7 +1341,7 @@ export default class BaseStreamController
 
     // find fragment index, contiguous with end of buffer position
     const { config } = this;
-    const playlistStart = levelDetails.fragmentStart;
+    const start = fragments[0].start;
     const canLoadParts = config.lowLatencyMode && !!levelDetails.partList;
     let frag: MediaFragment | null = null;
 
@@ -1539,54 +1361,26 @@ export default class BaseStreamController
         (!levelDetails.PTSKnown &&
           !this.startFragRequested &&
           this.startPosition === -1) ||
-        pos < playlistStart
+        pos < start
       ) {
         if (canLoadParts && !this.loadingParts) {
           this.log(`LL-Part loading ON for initial live fragment`);
           this.loadingParts = true;
         }
         frag = this.getInitialLiveFragment(levelDetails);
-        const configValue = this.config.startPosition;
         const mainStart = this.hls.startPosition;
         const liveSyncPosition = this.hls.liveSyncPosition;
-        const fragStart = frag?.start || 0;
-
-        let startPosition: number | undefined;
-        let reason: string | undefined;
-        if (mainStart !== -1 && mainStart >= playlistStart) {
-          startPosition = mainStart;
-          reason = mainStart === configValue ? 'config' : 'next load start';
-        } else if (liveSyncPosition) {
-          startPosition = liveSyncPosition;
-          reason = 'live edge';
-        } else {
-          startPosition = pos;
-          reason = 'buffer pos';
-        }
-        if (startPosition < fragStart) {
-          startPosition = fragStart;
-          reason = 'live frag start';
-        }
-        if (startPosition < playlistStart) {
-          startPosition = playlistStart;
-          reason = 'playlist start';
-        }
-        if (
-          this.startPosition != startPosition ||
-          this.nextLoadPosition != startPosition
-        ) {
-          const liveDetached =
-            levelDetails.live &&
-            !this.filterReplacedPrimary(frag, levelDetails);
-          const tmpStartPosition = liveDetached ? -1 : startPosition;
-          this.log(
-            `Setting startPosition to ${tmpStartPosition} next load ${startPosition} ${mainStart === -1 ? '' : `(from ${configValue}) `}based on ${reason}. live edge: ${liveSyncPosition} live frag start: ${fragStart} playlist start: ${playlistStart} buffer pos: ${pos}`,
-          );
-          this.startPosition = tmpStartPosition;
-          this.nextLoadPosition = startPosition;
-        }
+        const startPosition = frag
+          ? (mainStart !== -1 && mainStart >= start
+              ? mainStart
+              : liveSyncPosition) || frag.start
+          : pos;
+        this.log(
+          `Setting startPosition to ${startPosition} to match start frag at live edge. mainStart: ${mainStart} liveSyncPosition: ${liveSyncPosition} frag.start: ${frag?.start}`,
+        );
+        this.startPosition = this.nextLoadPosition = startPosition;
       }
-    } else if (pos <= playlistStart) {
+    } else if (pos <= start) {
       // VoD playlist: if loadPosition before start of playlist, load first fragment
       frag = fragments[0];
     }
@@ -1600,38 +1394,32 @@ export default class BaseStreamController
     }
     let programFrag = this.filterReplacedPrimary(frag, levelDetails);
     if (!programFrag && frag) {
-      programFrag = fragments[1 + frag.sn - levelDetails.startSN] || null;
+      const curSNIdx = frag.sn - levelDetails.startSN;
+      programFrag = this.filterReplacedPrimary(
+        fragments[curSNIdx + 1] || null,
+        levelDetails,
+      );
     }
-    return programFrag;
+    return this.mapToInitFragWhenRequired(programFrag);
   }
 
   protected isLoopLoading(frag: Fragment, targetBufferTime: number): boolean {
-    if (this.nextLoadPosition <= targetBufferTime) {
-      return false;
-    }
     const trackerState = this.fragmentTracker.getState(frag);
-    if (trackerState === FragmentState.OK) {
-      return true;
-    }
-    if (trackerState === FragmentState.PARTIAL) {
-      if (frag.gap) {
-        return true;
-      }
-      if (frag.stats.retry > 1) {
-        return true;
-      }
-    }
-    return false;
+    return (
+      (trackerState === FragmentState.OK ||
+        (trackerState === FragmentState.PARTIAL && !!frag.gap)) &&
+      this.nextLoadPosition > targetBufferTime
+    );
   }
 
   protected getNextFragmentLoopLoading(
-    frag: MediaFragment,
+    frag: Fragment,
     levelDetails: LevelDetails,
     bufferInfo: BufferInfo,
     playlistType: PlaylistLevelType,
     maxBufLen: number,
-  ): MediaFragment | null {
-    let nextFragment: MediaFragment | null = null;
+  ): Fragment | null {
+    let nextFragment: Fragment | null = null;
     if (frag.gap) {
       nextFragment = this.getNextFragment(this.nextLoadPosition, levelDetails);
       if (nextFragment && !nextFragment.gap && bufferInfo.nextStart) {
@@ -1673,17 +1461,16 @@ export default class BaseStreamController
     return false;
   }
 
-  protected filterReplacedPrimary<T extends MediaFragment | Part>(
-    frag: T | null,
+  protected filterReplacedPrimary(
+    frag: MediaFragment | null,
     details: LevelDetails | undefined,
-  ): T | null {
+  ): MediaFragment | null {
     if (!frag) {
       return frag;
     }
     if (
       interstitialsEnabled(this.config) &&
-      ('type' in frag ? frag : frag.fragment).type !==
-        PlaylistLevelType.SUBTITLE
+      frag.type !== PlaylistLevelType.SUBTITLE
     ) {
       // Do not load fragments outside the buffering schedule segment
       const interstitials = this.hls.interstitialsManager;
@@ -1706,7 +1493,7 @@ export default class BaseStreamController
             // this.fragmentTracker.fragBuffered(frag, true);
             return null;
           }
-          if (frag.start >= bufferingItem.end && bufferingItem.nextEvent) {
+          if (frag.start > bufferingItem.end && bufferingItem.nextEvent) {
             // fragment is past schedule item end
             // allow some overflow when not appending in place to prevent stalls
             if (
@@ -1719,16 +1506,29 @@ export default class BaseStreamController
         }
       }
       // Skip loading of fragments that overlap completely with appendInPlace interstitials
-      if (
-        fragOverlapsQueuedInterstitial(
-          frag,
-          interstitials?.playerQueue,
-          this.playhead,
-        )
-      ) {
-        return null;
+      const playerQueue = interstitials?.playerQueue;
+      if (playerQueue) {
+        for (let i = playerQueue.length; i--; ) {
+          const interstitial = playerQueue[i].interstitial;
+          if (
+            interstitial.appendInPlace &&
+            frag.start >= interstitial.startTime &&
+            frag.end <= interstitial.resumeTime
+          ) {
+            return null;
+          }
+        }
       }
     }
+    return frag;
+  }
+
+  mapToInitFragWhenRequired(frag: Fragment | null): typeof frag {
+    // If an initSegment is present, it must be buffered first
+    if (frag?.initSegment && !frag.initSegment.data && !this.bitrateTest) {
+      return frag.initSegment;
+    }
+
     return frag;
   }
 
@@ -1746,22 +1546,21 @@ export default class BaseStreamController
       if (nextPart > -1 && targetBufferTime < part.start) {
         break;
       }
-      const loaded = part.loaded || part.gap;
+      const loaded = part.loaded;
       if (loaded) {
         nextPart = -1;
       } else if (
         contiguous ||
         ((part.independent || independentAttrOmitted) && part.fragment === frag)
       ) {
+        if (part.fragment !== frag) {
+          this.warn(
+            `Need buffer at ${targetBufferTime} but next unloaded part starts at ${part.start}`,
+          );
+        }
         nextPart = i;
       }
-      contiguous = loaded && !part.gap;
-    }
-    const part = partList[nextPart];
-    if (part && part.fragment !== frag) {
-      this.log(
-        `Need buffer at ${targetBufferTime} but next unloaded part starts at ${part.start} (sn: ${frag.sn} -> ${part.fragment.sn})`,
-      );
+      contiguous = loaded;
     }
     return nextPart;
   }
@@ -1797,16 +1596,14 @@ export default class BaseStreamController
     if (fragPrevious) {
       if (levelDetails.hasProgramDateTime) {
         // Prefer using PDT, because it can be accurate enough to choose the correct fragment without knowing the level sliding
+        this.log(
+          `Live playlist, switching playlist, load frag with same PDT: ${fragPrevious.programDateTime}`,
+        );
         frag = findFragmentByPDT(
           fragments,
           fragPrevious.endProgramDateTime,
           this.config.maxFragLookUpTolerance,
         );
-        if (frag) {
-          this.log(
-            `Live playlist, switching playlist, load frag with same PDT: ${fragPrevious.programDateTime}`,
-          );
-        }
       }
       if (!frag) {
         // SN does not need to be accurate between renditions, but depending on the packaging it may be so.
@@ -1921,19 +1718,25 @@ export default class BaseStreamController
         fragPrevious = frag;
       }
       if (
-        mediaFragmentsAreEqual(frag, fragPrevious) &&
+        fragPrevious &&
+        frag.sn === fragPrevious.sn &&
         (!loadingParts ||
           partList[0].fragment.sn > frag.sn ||
           !levelDetails.live)
       ) {
-        const nextFrag = fragments[curSNIdx + 1];
-        if (
-          frag.sn < endSN &&
-          this.fragmentTracker.getState(nextFrag) !== FragmentState.OK
-        ) {
-          frag = nextFrag;
-        } else {
-          frag = null;
+        // Force the next fragment to load if the previous one was already selected. This can occasionally happen with
+        // non-uniform fragment durations
+        const sameLevel = frag.level === fragPrevious.level;
+        if (sameLevel) {
+          const nextFrag = fragments[curSNIdx + 1];
+          if (
+            frag.sn < endSN &&
+            this.fragmentTracker.getState(nextFrag) !== FragmentState.OK
+          ) {
+            frag = nextFrag;
+          } else {
+            frag = null;
+          }
         }
       }
     }
@@ -1956,10 +1759,10 @@ export default class BaseStreamController
     const firstLevelLoad = !previousDetails;
     const aligned = details.alignedSliding && Number.isFinite(slidingStart);
     if (firstLevelLoad || (!aligned && !slidingStart)) {
-      alignStream(switchDetails, details, this);
+      alignStream(switchDetails, details);
       const alignedSlidingStart = details.fragmentStart;
       this.log(
-        `Live playlist sliding: ${alignedSlidingStart} start-sn: ${
+        `Live playlist sliding: ${alignedSlidingStart.toFixed(2)} start-sn: ${
           previousDetails ? previousDetails.startSN : 'na'
         }->${details.startSN} fragments: ${length}`,
       );
@@ -2012,10 +1815,9 @@ export default class BaseStreamController
       } else if (details.live) {
         // Leave this.startPosition at -1, so that we can use `getInitialLiveFragment` logic when startPosition has
         // not been specified via the config or an as an argument to startLoad (#3736).
-        const liveSyncPosition = this.hls.liveSyncPosition;
-        startPosition = liveSyncPosition || sliding;
+        startPosition = this.hls.liveSyncPosition || sliding;
         this.log(
-          `Setting startPosition to -1 to start at ${liveSyncPosition ? 'live edge' : 'playlist start'} ${startPosition}`,
+          `Setting startPosition to -1 to start at live edge ${startPosition}`,
         );
         this.startPosition = -1;
       } else {
@@ -2031,35 +1833,13 @@ export default class BaseStreamController
     const { media } = this;
     // if we have not yet loaded any fragment, start loading from start position
     let pos = 0;
-    if (this.hls?.hasEnoughToStart && media && !this.iframesOnly) {
+    if (this.hls?.hasEnoughToStart && media) {
       pos = media.currentTime;
     } else if (this.nextLoadPosition >= 0) {
       pos = this.nextLoadPosition;
     }
 
     return pos;
-  }
-
-  protected get playhead(): number {
-    if (this.hls?.hasEnoughToStart) {
-      const currentTime = this.media?.currentTime as number;
-      if (Number.isFinite(currentTime)) {
-        return currentTime;
-      }
-      return this.lastCurrentTime;
-    }
-    return this.getLoadPosition();
-  }
-
-  protected get iframesOnly(): boolean | undefined {
-    if (this.playlistType !== PlaylistLevelType.MAIN) {
-      return false;
-    }
-    const details = this.getLevelDetails();
-    if (details) {
-      return details.iframesOnly;
-    }
-    return this.levelLastLoaded?.iframes;
   }
 
   private handleFragLoadAborted(frag: Fragment, part: Part | null | undefined) {
@@ -2098,20 +1878,20 @@ export default class BaseStreamController
         data.frag = context.frag;
       }
     }
-    const { frag, part } = data;
+    const frag = data.frag;
     // Handle frag error related to caller's filterType
-    if (!frag || !this.levels || frag.type !== filterType) {
+    if (!frag || frag.type !== filterType || !this.levels) {
       return;
     }
     if (this.fragContextChanged(frag)) {
       this.warn(
-        `Frag load error must match current frag to retry ${frag.relurl} > ${this.fragCurrent?.relurl}`,
+        `Frag load error must match current frag to retry ${frag.url} > ${this.fragCurrent?.url}`,
       );
       return;
     }
     const gapTagEncountered = data.details === ErrorDetails.FRAG_GAP;
     if (gapTagEncountered) {
-      this.fragmentTracker.addAsGap(frag as MediaFragment);
+      this.fragmentTracker.fragBuffered(frag as MediaFragment, true);
     }
     // keep retrying until the limit will be reached
     const errorAction = data.errorAction;
@@ -2125,25 +1905,18 @@ export default class BaseStreamController
     const noAlternate =
       couldRetry &&
       !errorAction.resolved &&
-      flags & ErrorActionFlags.MoveAllAlternatesMatchingHost;
-    const levelDetails = this.hls.latestLevelDetails;
-    const live = levelDetails?.live;
-    // Errors on the last live fragment fall through to retry and escalate to
-    // fatal once retries are exhausted, as they do for VOD.
+      flags === ErrorActionFlags.MoveAllAlternatesMatchingHost;
+    const live = this.hls.latestLevelDetails?.live;
     if (
       !retry &&
       noAlternate &&
       isMediaFragment(frag) &&
+      !frag.endList &&
       live &&
-      frag.sn < levelDetails.endSN &&
       !isUnusableKeyError(data)
     ) {
       this.resetFragmentErrors(filterType);
-      if (part) {
-        part.gap = true;
-      } else {
-        this.treatAsGap(frag);
-      }
+      this.treatAsGap(frag);
       errorAction.resolved = true;
     } else if ((retry || noAlternate) && retryCount < retryConfig.maxNumRetry) {
       const offlineStatus = offlineHttpStatus(data.response?.code);
@@ -2229,17 +2002,7 @@ export default class BaseStreamController
         // this happens on IE/Edge, refer to https://github.com/video-dev/hls.js/pull/708
         // in that case flush the whole audio buffer to recover
         this.warn(
-          `Buffer full error while media.currentTime (${this.playhead}) is not buffered, flush ${playlistType} buffer`,
-        );
-      } else if (
-        bufferedInfo.nextStart &&
-        frag &&
-        bufferedInfo.nextStart > frag.start
-      ) {
-        this.flushMainBuffer(
-          bufferedInfo.nextStart,
-          Number.POSITIVE_INFINITY,
-          playlistType === PlaylistLevelType.AUDIO ? playlistType : undefined,
+          `Buffer full error while media.currentTime (${this.getLoadPosition()}) is not buffered, flush ${playlistType} buffer`,
         );
       }
       if (frag) {
@@ -2270,6 +2033,7 @@ export default class BaseStreamController
   protected afterBufferFlushed(
     media: Bufferable,
     bufferType: SourceBufferName,
+    playlistType: PlaylistLevelType,
   ) {
     if (!media) {
       return;
@@ -2280,7 +2044,7 @@ export default class BaseStreamController
     this.fragmentTracker.detectEvictedFragments(
       bufferType,
       bufferedTimeRanges,
-      this.playlistType,
+      playlistType,
     );
     if (this.state === State.ENDED) {
       this.resetLoadingState();
@@ -2301,7 +2065,8 @@ export default class BaseStreamController
     // in that case, reset startFragRequested flag
     if (!this.hls.hasEnoughToStart) {
       this.startFragRequested = false;
-      const details = this.getLevelDetails();
+      const level = this.levelLastLoaded;
+      const details = level ? level.details : null;
       if (details?.live) {
         // Update the start position and return to IDLE to recover live start
         this.log(`resetting startPosition for live start`);
@@ -2344,11 +2109,6 @@ export default class BaseStreamController
       this.warn('level.details undefined');
       return;
     }
-    this.log(
-      `update level timing ${frag.type} sn: ${frag.sn}${
-        part ? ' part: ' + part.index : ''
-      } of ${this.fragInfo(frag, false, part)}`,
-    );
     const parsed = Object.keys(frag.elementaryStreams).reduce(
       (result, type) => {
         const info = frag.elementaryStreams[type];
@@ -2372,7 +2132,6 @@ export default class BaseStreamController
                 info.endPTS,
                 info.startDTS,
                 info.endDTS,
-                this.iframesOnly,
                 this,
               );
           this.hls.trigger(Events.LEVEL_PTS_UPDATED, {
@@ -2391,29 +2150,17 @@ export default class BaseStreamController
       false,
     );
     if (!parsed) {
-      // The transmuxer error is null when transmuxing completed without error
-      // but found no elementary streams (e.g. an empty segment), and non-null
-      // when an error occurred before any media samples were found.
       const mediaNotFound = this.transmuxer?.error === null;
-      const transmuxerError = this.transmuxer?.error != null;
-      const hasAlternateLevels = (this.levels?.length ?? 0) > 1;
       if (
         level.fragmentError === 0 ||
-        (mediaNotFound && (level.fragmentError < 2 || frag.endList)) ||
-        (transmuxerError && hasAlternateLevels)
+        (mediaNotFound && (level.fragmentError < 2 || frag.endList))
       ) {
-        // Mark and track the empty or errored segment as a gap to avoid
-        // reloading. A fragment with a transmuxer error is only gapped when
-        // alternate levels exist, so playback advances instead of reloading
-        // the same segment after each level switch; with a single level the
-        // error is left to escalate through error-controller retries.
+        // Mark and track the odd (or last) empty segment as a gap to avoid reloading
         this.treatAsGap(frag, level);
       }
       if (mediaNotFound) {
         const error = new Error(
-          `Found no media in ${this.playlistLabel()} ${frag.level} ${
-            part ? `part: ${part.index} of ` : ''
-          }sn: ${frag.sn} at playlist time: ${frag.start}. Resetting transmuxer to fallback to playlist timing`,
+          `Found no media in fragment ${frag.sn} of ${this.playlistLabel()} ${frag.level} resetting transmuxer to fallback to playlist timing`,
         );
         this.warn(error.message);
         this.hls.trigger(Events.ERROR, {
@@ -2435,13 +2182,13 @@ export default class BaseStreamController
     this.log(
       `Parsed ${frag.type} sn: ${frag.sn}${
         part ? ' part: ' + part.index : ''
-      } of ${this.fragInfo(frag, false, part)}`,
+      } of ${this.fragInfo(frag, false, part)})`,
     );
     this.hls.trigger(Events.FRAG_PARSED, { frag, part });
   }
 
   private playlistLabel() {
-    return `${this.playlistType} playlist`;
+    return this.playlistType === PlaylistLevelType.MAIN ? 'level' : 'track';
   }
 
   private fragInfo(
@@ -2449,36 +2196,24 @@ export default class BaseStreamController
     pts: boolean = true,
     part?: Part | null,
   ): string {
-    return `${this.playlistLabel()} ${frag.level} (${part ? 'part' : 'frag'}:[${(pts && !part ? frag.startPTS : (part || frag).start) ?? NaN}-${
+    return `${this.playlistLabel()} ${frag.level} (${part ? 'part' : 'frag'}:[${((pts && !part ? frag.startPTS : (part || frag).start) ?? NaN).toFixed(3)}-${(
       (pts && !part ? frag.endPTS : (part || frag).end) ?? NaN
-    }]${part && frag.type === 'main' ? 'INDEPENDENT=' + (part.independent ? 'YES' : 'NO') : ''})`;
+    ).toFixed(
+      3,
+    )}]${part && frag.type === 'main' ? 'INDEPENDENT=' + (part.independent ? 'YES' : 'NO') : ''}`;
   }
 
   private treatAsGap(frag: MediaFragment, level?: Level) {
     if (level) {
       level.fragmentError++;
     }
-    this.fragmentTracker.addAsGap(frag);
+    frag.gap = true;
+    this.fragmentTracker.removeFragment(frag);
+    this.fragmentTracker.fragBuffered(frag, true);
   }
 
   protected resetTransmuxer() {
     this.transmuxer?.reset();
-  }
-
-  private isFragmentNearlyDownloaded(fragment: Fragment): boolean {
-    const stats = fragment.loader?.stats;
-    if (!stats) {
-      return false;
-    }
-
-    const hasFirstByte = stats.loading.first > 0;
-    const bitsRemaining = stats.total - stats.loaded;
-    const timeToCompleteFragDownload =
-      bitsRemaining /
-      (this.hls.bandwidthEstimate || this.hls.config.abrEwmaDefaultEstimate);
-
-    // Fragment is nearly complete if we have first byte and will complete within 150ms
-    return hasFirstByte && timeToCompleteFragDownload <= 0.15;
   }
 
   protected recoverWorkerError(data: ErrorData) {
@@ -2504,268 +2239,9 @@ export default class BaseStreamController
   get state(): (typeof State)[keyof typeof State] {
     return this._state;
   }
-
-  /**
-   * Calculate optimal switch point by considering fetch delays and buffer info
-   * to avoid causing playback interruption
-   */
-  protected calculateOptimalSwitchPoint(
-    nextLevel: Level,
-    bufferInfo: BufferInfo,
-  ): { fetchdelay: number; okToFlushForwardBuffer: boolean } {
-    let fetchdelay = 0;
-    const { hls, media, config, levels, playlistType } = this;
-    const levelDetails = this.getLevelDetails();
-    if (media && !media.paused && levels) {
-      const maxBitrate =
-        playlistType === PlaylistLevelType.AUDIO
-          ? estimatedAudioBitrate(nextLevel.audioCodec, 128000)
-          : nextLevel.maxBitrate;
-      // add a safety delay of 1s
-      const ttfbSec = 1 + hls.ttfbEstimate / 1000;
-      const bandwidth = hls.bandwidthEstimate * config.abrBandWidthUpFactor;
-      const fragDuration =
-        (levelDetails &&
-          (this.loadingParts
-            ? levelDetails.partTarget
-            : levelDetails.averagetargetduration)) ||
-        this.fragCurrent?.duration ||
-        6;
-      fetchdelay = ttfbSec + (maxBitrate * fragDuration) / bandwidth;
-      if (!nextLevel.details) {
-        fetchdelay += ttfbSec;
-      }
-    }
-
-    const currentTime = this.playhead;
-    // Do not flush in live stream with low buffer
-    const okToFlushForwardBuffer =
-      !levelDetails?.live || bufferInfo.end - currentTime > fetchdelay * 1.5;
-
-    return { fetchdelay, okToFlushForwardBuffer };
-  }
-
-  /**
-   * Generic track switching scheduler that prevents buffering interruptions
-   * by finding optimal flush points in the buffer
-   * This method can be overridden by subclasses with specific implementation details
-   */
-  protected scheduleTrackSwitch(
-    bufferInfo: BufferInfo,
-    fetchdelay: number,
-    okToFlushForwardBuffer: boolean,
-  ): void {
-    const { media, playlistType } = this;
-    if (!media || !bufferInfo) {
-      return;
-    }
-
-    // find buffer range that will be reached once new fragment will be fetched
-    const bufferedFrag = okToFlushForwardBuffer
-      ? this.getBufferedFrag(this.playhead + fetchdelay)
-      : null;
-
-    if (bufferedFrag) {
-      // we can flush buffer range following this one without stalling playback
-      const nextBufferedFrag = this.followingBufferedFrag(bufferedFrag);
-      if (nextBufferedFrag) {
-        // if we are here, we can also cancel any loading/demuxing in progress, as they are useless
-        this.abortCurrentFrag();
-        // start flush position is in next buffered frag. Leave some padding for non-independent segments and smoother playback.
-        const maxStart = nextBufferedFrag.maxStartPTS
-          ? nextBufferedFrag.maxStartPTS
-          : nextBufferedFrag.start;
-        const fragDuration = nextBufferedFrag.duration;
-        const startOffset = Math.max(
-          bufferedFrag.end,
-          maxStart +
-            Math.min(
-              Math.max(
-                fragDuration - this.config.maxFragLookUpTolerance,
-                fragDuration * (this.couldBacktrack ? 0.5 : 0.125),
-              ),
-              fragDuration * (this.couldBacktrack ? 0.75 : 0.25),
-            ),
-        );
-
-        // If behind the live window, do not remove buffered media
-        const liveWindowStart = this.getLevelDetails()?.fragmentStart || 0;
-        if (liveWindowStart > startOffset) {
-          return;
-        }
-
-        const bufferType =
-          playlistType === PlaylistLevelType.MAIN ? null : 'audio';
-        // Flush forward buffer from next buffered frag start to infinity
-        this.flushMainBuffer(startOffset, Number.POSITIVE_INFINITY, bufferType);
-
-        // Flush back buffer (excluding current fragment)
-        this.cleanupBackBuffer();
-      }
-    }
-  }
-
-  /**
-   * Handle back-buffer cleanup during track switching
-   */
-  protected cleanupBackBuffer(): void {
-    const { media, playlistType } = this;
-    if (!media) {
-      return;
-    }
-
-    // remove back-buffer
-    const fragPlayingCurrent = this.getAppendedFrag(this.playhead);
-    if (fragPlayingCurrent && fragPlayingCurrent.start > 1) {
-      const isAudio = playlistType === PlaylistLevelType.AUDIO;
-      // flush buffer preceding current fragment (flush until current fragment start offset)
-      // minus 1s to avoid video freezing, that could happen if we flush keyframe of current video ...
-      this.flushMainBuffer(
-        0,
-        fragPlayingCurrent.start - (isAudio ? 0 : 1),
-        isAudio ? 'audio' : null,
-      );
-    }
-  }
-
-  /**
-   * Gets buffered fragment at the specified position
-   */
-  protected getBufferedFrag(position: number): Fragment | null {
-    return this.fragmentTracker.getBufferedFrag(position, this.playlistType);
-  }
-
-  /**
-   * Gets the next buffered fragment following the given fragment
-   */
-  protected followingBufferedFrag(frag: Fragment | null): Fragment | null {
-    if (frag) {
-      // try to get range of next fragment (500ms after this range)
-      return this.getBufferedFrag(frag.end + 0.5);
-    }
-    return null;
-  }
-
-  /**
-   * Aborts the current fragment loading and resets state
-   * Can be overridden by subclasses for specific behavior
-   */
-  protected abortCurrentFrag(): void {
-    const fragCurrent = this.fragCurrent;
-    this.fragCurrent = null;
-    if (fragCurrent) {
-      fragCurrent.abortRequests();
-      this.fragmentTracker.removeFragment(fragCurrent);
-    }
-    switch (this.state) {
-      case State.KEY_LOADING:
-      case State.FRAG_LOADING:
-      case State.FRAG_LOADING_WAITING_RETRY:
-      case State.PARSING:
-      case State.PARSED:
-        this.state = State.IDLE;
-        break;
-    }
-    this.nextLoadPosition = this.playhead;
-  }
-
-  protected checkFragPlaying(): boolean {
-    const video = this.media;
-    let fragPlayingCurrent: MediaFragment | null = null;
-    if (video && video.readyState > 1 && video.seeking === false) {
-      const currentTime = video.currentTime;
-      /* if video element is in seeked state, currentTime can only increase.
-          (assuming that playback rate is positive ...)
-          As sometimes currentTime jumps back to zero after a
-          media decode error, check this, to avoid seeking back to
-          wrong position after a media decode error
-        */
-
-      if (BufferHelper.isBuffered(video, currentTime)) {
-        fragPlayingCurrent = this.getAppendedFrag(currentTime);
-      } else if (BufferHelper.isBuffered(video, currentTime + 0.1)) {
-        /* ensure that FRAG_CHANGED event is triggered at startup,
-            when first video frame is displayed and playback is paused.
-            add a tolerance of 100ms, in case current position is not buffered,
-            check if current pos+100ms is buffered and use that buffer range
-            for FRAG_CHANGED event reporting */
-        fragPlayingCurrent = this.getAppendedFrag(currentTime + 0.1);
-      }
-      if (fragPlayingCurrent) {
-        this.backtrackFragment = undefined;
-        if (!mediaFragmentsAreEqual(fragPlayingCurrent, this.fragPlaying)) {
-          this.fragPlaying = fragPlayingCurrent;
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  protected getBufferOutput(): Bufferable | null {
-    return null;
-  }
-
-  /**
-   * try to switch ASAP without breaking video playback:
-   * in order to ensure smooth but quick level switching,
-   * we need to find the next flushable buffer range
-   * we should take into account new segment fetch time
-   */
-  public nextLevelSwitch() {
-    const { levels, media, hls, config, playlistType } = this;
-    // ensure that media is defined and that metadata are available (to retrieve currentTime)
-    if (media?.readyState && levels && hls && config) {
-      const bufferOutput = this.getBufferOutput();
-      const bufferInfo = this.getFwdBufferInfo(bufferOutput, playlistType);
-      if (!bufferInfo) {
-        return;
-      }
-
-      const nextLevelId =
-        playlistType === PlaylistLevelType.AUDIO
-          ? hls.nextAudioTrack
-          : hls.nextLoadLevel;
-      const nextLevel = levels[nextLevelId];
-
-      const { fetchdelay, okToFlushForwardBuffer } =
-        this.calculateOptimalSwitchPoint(nextLevel, bufferInfo);
-
-      this.scheduleTrackSwitch(bufferInfo, fetchdelay, okToFlushForwardBuffer);
-    }
-    this.tickImmediate();
-  }
 }
 
-export function fragOverlapsQueuedInterstitial(
-  frag: MediaFragment | Part,
-  playerQueue: HlsAssetPlayer[] | undefined,
-  playhead: number,
-): boolean {
-  if (__USE_INTERSTITIALS__ && playerQueue) {
-    for (let i = playerQueue.length; i--; ) {
-      const interstitial = playerQueue[i].interstitial;
-      if (interstitial.appendInPlace) {
-        if (
-          frag.start >= interstitial.startTime &&
-          frag.end <= interstitial.resumeTime
-        ) {
-          return true;
-        }
-        if (
-          playhead > frag.start &&
-          frag.end > interstitial.startTime &&
-          frag.start < interstitial.resumeTime
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-export function interstitialsEnabled(config: Readonly<HlsConfig>): boolean {
+function interstitialsEnabled(config: HlsConfig): boolean {
   return (
     __USE_INTERSTITIALS__ &&
     !!config.interstitialsController &&

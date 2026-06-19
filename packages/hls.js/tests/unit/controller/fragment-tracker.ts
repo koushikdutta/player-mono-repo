@@ -1,4 +1,4 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinonChai from 'sinon-chai';
 import {
   FragmentState,
@@ -16,7 +16,8 @@ import type {
   FragLoadedData,
 } from '../../../src/types/events';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 describe('FragmentTracker', function () {
   describe('getPartialFragment', function () {
@@ -149,19 +150,11 @@ describe('FragmentTracker', function () {
         Events.BUFFER_APPENDED,
         createBufferAppendedData([
           {
-            startPTS: 1,
+            startPTS: 0.75,
             endPTS: 2,
           },
         ]),
       );
-
-      const fragment2 = addFragment();
-      hls.trigger(
-        Events.FRAG_BUFFERED,
-        createFragBufferedData(fragment2, true),
-      );
-
-      expect(fragment.gap).to.equal(undefined);
 
       expect(fragmentTracker.getState(fragment)).to.equal(
         FragmentState.NOT_LOADED,

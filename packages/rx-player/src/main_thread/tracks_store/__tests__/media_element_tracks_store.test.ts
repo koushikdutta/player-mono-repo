@@ -3,67 +3,24 @@ import type { IMediaElement } from "../../../compat/browser_compatibility_types"
 import assert from "../../../utils/assert";
 import MediaElementTracksStore from "../media_element_tracks_store";
 
-type TrackListEventName = "addtrack" | "removetrack" | "change";
-
-type FakeTrackList<TTrack, TEvent = Event> = TTrack[] & {
-  addEventListener(evt: TrackListEventName, fn: (evt: TEvent) => void): void;
-  removeEventListener(evt: TrackListEventName, fn: (evt: TEvent) => void): void;
-  trigger(evt: TrackListEventName, payload: TEvent): void;
-};
-
-type IFakeMediaElement = IMediaElement & {
-  readonly audioTracks: FakeTrackList<{ language: string; enabled: boolean }>;
-  readonly textTracks: FakeTrackList<TextTrack, TrackEvent>;
-  readonly videoTracks: FakeTrackList<{ language: string; selected: boolean }>;
-};
-
-function createFakeTrackList<TTrack, TEvent = Event>(
-  tracks: TTrack[],
-): FakeTrackList<TTrack, TEvent> {
-  const listeners: Record<TrackListEventName, Array<(evt: TEvent) => void>> = {
-    addtrack: [],
-    removetrack: [],
-    change: [],
-  };
-  const trackList = tracks as FakeTrackList<TTrack, TEvent>;
-  trackList.addEventListener = (evt, fn) => {
-    listeners[evt].push(fn);
-  };
-  trackList.removeEventListener = (evt, fn) => {
-    listeners[evt] = listeners[evt].filter((listener) => listener !== fn);
-  };
-  trackList.trigger = (evt, payload) => {
-    listeners[evt].forEach((listener) => listener(payload));
-  };
-  return trackList;
-}
-
-function createFakeMediaElement(): IFakeMediaElement {
-  const audioTracks = createFakeTrackList([
+const fakeMediaElement = {
+  audioTracks: [
     { language: "en", enabled: false },
     { language: "fr", enabled: true },
     { language: "el", enabled: false },
     { language: "pt-BR", enabled: false },
-  ]);
-  const textTracks = createFakeTrackList<TextTrack, TrackEvent>([
+  ],
+  textTracks: [
     { language: "en", mode: "hidden" },
     { language: "fr", mode: "showing" },
     { language: "el", mode: "hidden" },
     { language: "pt-BR", mode: "hidden" },
-  ] as TextTrack[]);
-  const videoTracks = createFakeTrackList([{ language: "", selected: true }]);
-  const fakeMediaElement = {} as IFakeMediaElement;
-  Object.defineProperties(fakeMediaElement, {
-    audioTracks: { get: () => audioTracks },
-    textTracks: { get: () => textTracks },
-    videoTracks: { get: () => videoTracks },
-  });
-  return fakeMediaElement;
-}
+  ],
+  videoTracks: [{ language: "", selected: true }],
+} as unknown as IMediaElement;
 
 describe("API - MediaElementTracksStore", () => {
   it("should returns correct results for getter", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
     const audioTracks = trackManager.getAvailableAudioTracks();
     const textTracks = trackManager.getAvailableTextTracks();
@@ -97,7 +54,6 @@ describe("API - MediaElementTracksStore", () => {
     });
   });
   it("should returns correct results for setters", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
 
     trackManager.setAudioTrackById("gen_audio_en_1");
@@ -124,7 +80,6 @@ describe("API - MediaElementTracksStore", () => {
     });
   });
   it("should emit available tracks change when changing text contents", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
 
     return new Promise<void>((res) => {
@@ -139,16 +94,19 @@ describe("API - MediaElementTracksStore", () => {
       });
 
       // Fake browser behavior
-      fakeMediaElement.textTracks.unshift({
+      (fakeMediaElement.textTracks as unknown as TextTrack[]).unshift({
         language: "es",
         mode: "hidden",
       } as TextTrack);
-      fakeMediaElement.textTracks.trigger("addtrack", {} as TrackEvent);
+      (
+        fakeMediaElement.textTracks as {
+          onaddtrack: ((arg: TrackEvent) => void) | undefined;
+        }
+      ).onaddtrack?.({} as TrackEvent);
     });
   });
 
   it("should emit available tracks change when changing video contents", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
     return new Promise<void>((res) => {
       trackManager.addEventListener("availableVideoTracksChange", (tracks) => {
@@ -159,13 +117,18 @@ describe("API - MediaElementTracksStore", () => {
       });
 
       // Fake browser behavior
-      fakeMediaElement.videoTracks.unshift({ language: "en", selected: false });
-      fakeMediaElement.videoTracks.trigger("addtrack", {} as Event);
+      const _elt = fakeMediaElement;
+      (
+        _elt.videoTracks as unknown as Array<{
+          language: string;
+          selected: boolean;
+        }>
+      ).unshift({ language: "en", selected: false });
+      _elt.videoTracks?.onaddtrack?.({} as TrackEvent);
     });
   });
 
   it("should emit available tracks change when changing audio contents", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
     return new Promise<void>((res) => {
       trackManager.addEventListener("availableAudioTracksChange", (tracks) => {
@@ -179,25 +142,35 @@ describe("API - MediaElementTracksStore", () => {
       });
 
       // Fake browser behavior
-      fakeMediaElement.audioTracks.unshift({ language: "en", enabled: false });
-      fakeMediaElement.audioTracks.trigger("addtrack", {} as Event);
+      const _elt = fakeMediaElement;
+      (
+        _elt.audioTracks as unknown as Array<{
+          language: string;
+          selected: boolean;
+        }>
+      ).unshift({ language: "en", selected: false });
+      _elt.audioTracks?.onaddtrack?.({} as TrackEvent);
     });
   });
 
   it("should emit chosen track when changing text content", () => {
-    const fakeMediaElement = createFakeMediaElement();
     const trackManager = new MediaElementTracksStore(fakeMediaElement);
 
     return new Promise<void>((res) => {
       trackManager.addEventListener("textTrackChange", (chosenTrack) => {
-        expect(chosenTrack?.id).toBe("gen_text_en_1");
+        expect(chosenTrack?.id).toBe("gen_text_fr_1");
         res();
       });
 
-      trackManager.setTextTrackById("gen_text_en_1");
+      trackManager.setTextTrackById("gen_text_fr_1");
 
       // Fake browser behavior
-      fakeMediaElement.textTracks.trigger("change", undefined as unknown as TrackEvent);
+      fakeMediaElement.textTracks[0].mode = "hidden";
+      (
+        fakeMediaElement.textTracks as {
+          onchange: ((arg: Event) => void) | undefined;
+        }
+      ).onchange?.(undefined as unknown as Event);
     });
   });
 });

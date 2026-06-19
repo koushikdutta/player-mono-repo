@@ -25,7 +25,7 @@ export type IRxPlayerMode = "auto" | "main" | "multithread";
 
 /** Argument of the `attachWorker` method. */
 export interface IWorkerSettings {
-  workerUrl: string | Worker | Blob;
+  workerUrl: string | Blob;
   dashWasmUrl?: string | ArrayBuffer | undefined;
 }
 
@@ -175,36 +175,16 @@ export interface ILoadVideoOptions {
   initialManifest?: IInitialManifest;
 
   /** Custom implementation for performing Manifest requests. */
-  manifestLoader?:
-    | IManifestLoader /* equivalent to "fn" mode */
-    | {
-        fn?: IManifestLoader | undefined;
-        workerId?: string | undefined;
-      }
-    | undefined;
+  manifestLoader?: IManifestLoader;
 
   /** Minimum bound for Manifest updates, in milliseconds. */
   minimumManifestUpdateInterval?: number;
 
   /** Custom implementation for performing segment requests. */
-  segmentLoader?:
-    | ISegmentLoader /* equivalent to "fn" mode */
-    | {
-        fn?: ISegmentLoader | undefined;
-        workerId?: string | undefined;
-      }
-    | undefined;
+  segmentLoader?: ISegmentLoader;
 
   /** Custom logic to filter out unwanted qualities. */
-  representationFilter?:
-    | IRepresentationFilter /* equivalent to "fn" mode */
-    | string /* equivalent to `eval` mode, for legacy reasons */
-    | {
-        fn?: IRepresentationFilter | undefined;
-        eval?: string | undefined;
-        workerId?: string | undefined;
-      }
-    | undefined;
+  representationFilter?: IRepresentationFilter | string;
 
   /** Base time for the segments in case it is not found in the Manifest. */
   referenceDateTime?: number;
@@ -1030,7 +1010,7 @@ export interface ITextTrack {
   forced: boolean | undefined;
   closedCaption: boolean;
   label?: string | undefined;
-  id: string;
+  id: number | string;
 }
 
 /**

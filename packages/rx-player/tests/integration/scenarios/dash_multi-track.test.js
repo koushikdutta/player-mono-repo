@@ -1,9 +1,8 @@
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import RxPlayer from "../../../dist/es2017";
-import { multiAdaptationSetsInfos } from "../../contents/static/DASH_static_SegmentTimeline";
+import { multiAdaptationSetsInfos } from "../../contents/DASH_static_SegmentTimeline";
 import { checkAfterSleepWithBackoff } from "../../utils/checkAfterSleepWithBackoff.js";
 import sleep from "../../utils/sleep.js";
-import launchEventInterruptionTests from "../utils/stop_on_event";
 import waitForPlayerState, {
   waitForLoadedStateAfterLoadVideo,
 } from "../../utils/waitForPlayerState";
@@ -313,9 +312,9 @@ describe("DASH multi-track content (SegmentTimeline)", function () {
       manifestLoader,
       segmentLoader,
     });
-    await sleep(0);
 
     expect(manifestLoaderCalledTimes).to.equal(1);
+    expect(requestedSegments).to.be.empty;
     expect(player.getPlayerState()).to.equal("LOADING");
     await waitForLoadedStateAfterLoadVideo(player);
     expect(requestedSegments.length).to.be.above(2);
@@ -329,83 +328,73 @@ describe("DASH multi-track content (SegmentTimeline)", function () {
     checkNoTextTrack();
     checkVideoTrack({ all: false, test: /avc1\.42C014/ }, undefined);
     checkVideoTrack({ all: false, test: /avc1\.640028/ }, undefined);
-  }, 10000);
+  }, 3000);
 
-  it(
-    "should allow setting tracks BEFORE loading segments",
-    { timeout: 10000 },
-    async function () {
-      const requestedSegments = [];
-      const manifestLoader = (man, callbacks) => {
-        expect(multiAdaptationSetsInfos.url).to.equal(man.url);
-        callbacks.fallback();
-        manifestRequestDone = true;
-      };
-      const segmentLoader = (info, callbacks) => {
-        requestedSegments.push(info.url);
-        callbacks.fallback();
-      };
-      player = new RxPlayer();
+  it("should allow setting tracks BEFORE loading segments", async function () {
+    const requestedSegments = [];
+    const manifestLoader = (man, callbacks) => {
+      expect(multiAdaptationSetsInfos.url).to.equal(man.url);
+      callbacks.fallback();
+      manifestRequestDone = true;
+    };
+    const segmentLoader = (info, callbacks) => {
+      requestedSegments.push(info.url);
+      callbacks.fallback();
+    };
+    player = new RxPlayer();
 
-      let eventCalled = 0;
-      let manifestRequestDone = false;
-      player.addEventListener("newAvailablePeriods", () => {
-        eventCalled++;
-        expect(manifestRequestDone).to.equal(true);
-        if (eventCalled === 1) {
-          expect(requestedSegments.length === 0).to.equal(true);
-        }
-        updateTracks(
-          [
-            { language: "fr", audioDescription: false },
-            { language: "de", audioDescription: true },
-          ],
-          [
-            { language: "de", closedCaption: false },
-            { language: "fr", closedCaption: true },
-          ],
-          [
-            { codec: { all: true, test: /avc1\.42C014/ }, signInterpreted: true },
-            { codec: { all: false, test: /avc1\.640028/ } },
-          ],
-        );
-      });
-      player.loadVideo({
-        url: multiAdaptationSetsInfos.url,
-        transport: multiAdaptationSetsInfos.transport,
-        manifestLoader,
-        segmentLoader,
-      });
-
-      await checkAfterSleepWithBackoff({ maxTimeMs: 2000 }, () => {
-        expect(eventCalled).to.equal(1);
-        checkAudioTrack("fr", "fra", false);
-        checkTextTrack("de", "deu", false);
-        checkVideoTrack({ all: true, test: /avc1\.42C014/ }, true);
-      });
-
-      if (player.getPlayerState() !== "LOADED") {
-        await waitForLoadedStateAfterLoadVideo(player);
+    let eventCalled = 0;
+    let manifestRequestDone = false;
+    player.addEventListener("newAvailablePeriods", () => {
+      eventCalled++;
+      expect(manifestRequestDone).to.equal(true);
+      if (eventCalled === 1) {
+        expect(requestedSegments.length === 0).to.equal(true);
       }
-      expect(eventCalled).to.equal(
-        1,
-        `newAvailablePeriods event called ${eventCalled} times instead of 1`,
+      updateTracks(
+        [
+          { language: "fr", audioDescription: false },
+          { language: "de", audioDescription: true },
+        ],
+        [
+          { language: "de", closedCaption: false },
+          { language: "fr", closedCaption: true },
+        ],
+        [
+          { codec: { all: true, test: /avc1\.42C014/ }, signInterpreted: true },
+          { codec: { all: false, test: /avc1\.640028/ } },
+        ],
       );
+    });
+    player.loadVideo({
+      url: multiAdaptationSetsInfos.url,
+      transport: multiAdaptationSetsInfos.transport,
+      manifestLoader,
+      segmentLoader,
+    });
 
+    await checkAfterSleepWithBackoff({ maxTimeMs: 500 }, () => {
+      expect(eventCalled).to.equal(1);
       checkAudioTrack("fr", "fra", false);
       checkTextTrack("de", "deu", false);
       checkVideoTrack({ all: true, test: /avc1\.42C014/ }, true);
+    });
 
-      await goToSecondPeriod();
-      expect(eventCalled).to.equal(
-        2,
-        `newAvailablePeriods event called ${eventCalled} times instead of 2`,
-      );
-      checkAudioTrack("de", "deu", true);
-      checkTextTrack("fr", "fra", true);
-      checkVideoTrack({ all: false, test: /avc1\.640028/ }, undefined);
-    },
-  );
+    if (player.getPlayerState() !== "LOADED") {
+      await waitForLoadedStateAfterLoadVideo(player);
+    }
+    expect(eventCalled).to.equal(1);
+
+    checkAudioTrack("fr", "fra", false);
+    checkTextTrack("de", "deu", false);
+    checkVideoTrack({ all: true, test: /avc1\.42C014/ }, true);
+
+    await goToSecondPeriod();
+    expect(eventCalled).to.equal(2);
+    checkAudioTrack("de", "deu", true);
+    checkTextTrack("fr", "fra", true);
+    checkVideoTrack({ all: false, test: /avc1\.640028/ }, undefined);
+  });
 
   it("should allow the initial disabling of the video tracks", async () => {
     player.addEventListener("newAvailablePeriods", () => {
@@ -748,9 +737,8 @@ describe("DASH multi-track content (SegmentTimeline)", function () {
       expect(availablePeriods).toHaveLength(1);
 
       await goJustBeforeSecondPeriod();
-      await checkAfterSleepWithBackoff({ maxTimeMs: 1000, stepMs: 100 }, () => {
-        expect(eventCalled).to.equal(2);
-      });
+      await sleep(100);
+      expect(eventCalled).to.equal(2);
 
       const newPeriod = player.getCurrentPeriod();
       expect(newPeriod.id).toEqual(firstPlayedPeriod.id);
@@ -976,6 +964,4 @@ describe("DASH multi-track content (SegmentTimeline)", function () {
       expect(availablePeriods).toHaveLength(2);
     });
   });
-  launchEventInterruptionTests(multiAdaptationSetsInfos, { multithread: false });
-  launchEventInterruptionTests(multiAdaptationSetsInfos, { multithread: true });
 });

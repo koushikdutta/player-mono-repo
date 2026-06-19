@@ -21,7 +21,6 @@
 
 import type { IMediaElement } from "../../compat/browser_compatibility_types";
 import clearElementSrc from "../../compat/clear_element_src";
-import getStartDate from "../../compat/get_start_date";
 import type { MediaError } from "../../errors";
 import log from "../../log";
 import type { IMediaElementPlaybackObserver } from "../../playback_observer";
@@ -68,7 +67,7 @@ export default class DirectFileContentInitializer extends ContentInitializer {
   constructor(settings: IDirectFileOptions) {
     super();
     this._settings = settings;
-    this._initCanceller = new TaskCanceller("Directfile Init");
+    this._initCanceller = new TaskCanceller();
   }
 
   /**
@@ -137,8 +136,8 @@ export default class DirectFileContentInitializer extends ContentInitializer {
     rebufferingController.addEventListener("warning", (err) =>
       this.trigger("warning", err),
     );
-    cancelSignal.register((err) => {
-      rebufferingController.destroy(err.reason);
+    cancelSignal.register(() => {
+      rebufferingController.destroy();
     });
     rebufferingController.start();
 
@@ -190,12 +189,9 @@ export default class DirectFileContentInitializer extends ContentInitializer {
 
   /**
    * Stop content and free all resources linked to this `ContentIntializer`.
-   * @param {string | undefined} reason - Human-inspectable reason behind the
-   * dispose. Used for debugging matters, especially for debug log
-   * inspection.
    */
-  public dispose(reason: string | undefined): void {
-    this._initCanceller.cancel(reason ?? "Directfile Init dispose");
+  public dispose(): void {
+    this._initCanceller.cancel();
   }
 
   /**
@@ -203,7 +199,7 @@ export default class DirectFileContentInitializer extends ContentInitializer {
    * @param {*} err - The fatal error in question.
    */
   private _onFatalError(err: unknown): void {
-    this._initCanceller.cancel("Directfile Init err");
+    this._initCanceller.cancel();
     this.trigger("error", err);
   }
 
@@ -308,54 +304,22 @@ function getDirectFileInitialTime(
   if (!isNullOrUndefined(startAt.position)) {
     return startAt.position;
   } else if (!isNullOrUndefined(startAt.wallClockTime)) {
-    /**
-     * Special case for Safari with HLS in directfile mode:
-     *
-     * Safari's native HLS implementation uses `#EXT-X-PROGRAM-DATE-TIME` from the manifest
-     * as the time reference. This means `mediaElement.currentTime` represents time relative
-     * to the playlist's start date.
-     *
-     * When seeking to a specific `wallClockTime`, we calculate the position by subtracting
-     * the playlist's start date from `startPosition.wallClockTime`:
-     *   seekPosition = wallClockTime - startDate
-     *
-     * The startDate is retrieved via `mediaElement.getStartDate()`, which only returns
-     * a valid date once `mediaElement.readyState >= HAVE_CURRENT_DATA` (≥ 2).
-     * If unavailable, we return undefined.
-     */
-    const startDate = getStartDate(mediaElement);
-    if (startDate === undefined) {
-      log.warn(
-        "Init",
-        "startAt.wallClockTime set but startDate is not known, either it's too soon to seek" +
-          " or the browser has no API to get the startDate",
-      );
-      return undefined;
-    }
-    return startAt.wallClockTime - startDate;
+    return startAt.wallClockTime;
   } else if (!isNullOrUndefined(startAt.fromFirstPosition)) {
     return startAt.fromFirstPosition;
   }
 
   const duration = mediaElement.duration;
+  if (typeof startAt.fromLastPosition === "number") {
+    if (!isNullOrUndefined(duration) && isFinite(duration)) {
+      return Math.max(0, duration + startAt.fromLastPosition);
+    }
 
-  const getLastPosition = () => {
     if (mediaElement.seekable.length > 0) {
       const lastSegmentEnd = mediaElement.seekable.end(mediaElement.seekable.length - 1);
       if (isFinite(lastSegmentEnd)) {
-        return lastSegmentEnd;
+        return Math.max(0, lastSegmentEnd + startAt.fromLastPosition);
       }
-    }
-    if (!isNullOrUndefined(duration) && isFinite(duration)) {
-      return duration;
-    }
-    return undefined;
-  };
-
-  if (typeof startAt.fromLastPosition === "number") {
-    const lastPosition = getLastPosition();
-    if (!isNullOrUndefined(lastPosition)) {
-      return Math.max(0, lastPosition + startAt.fromLastPosition);
     }
     log.warn(
       "Init",
@@ -364,19 +328,17 @@ function getDirectFileInitialTime(
     );
     return undefined;
   } else if (typeof startAt.fromLivePosition === "number") {
-    // Directfile contents do not expose a distinct live edge here, so
-    // `fromLivePosition` falls back to the same reference point as `fromLastPosition`.
-    const livePosition = getLastPosition();
-    if (!isNullOrUndefined(livePosition)) {
-      return Math.max(0, livePosition + startAt.fromLivePosition);
+    const livePosition =
+      mediaElement.seekable.length > 0 ? mediaElement.seekable.end(0) : duration;
+    if (isNullOrUndefined(livePosition)) {
+      log.warn(
+        "Init",
+        "startAt.fromLivePosition set but live position is not known, " +
+          "beginning at 0.",
+      );
+      return 0;
     }
-    log.warn(
-      "Init",
-      "startAt.fromLivePosition set but live position is not known, " +
-        "it may be too soon to seek",
-    );
-
-    return undefined;
+    return Math.max(0, livePosition + startAt.fromLivePosition);
   } else if (!isNullOrUndefined(startAt.percentage)) {
     if (isNullOrUndefined(duration) || !isFinite(duration)) {
       log.warn(

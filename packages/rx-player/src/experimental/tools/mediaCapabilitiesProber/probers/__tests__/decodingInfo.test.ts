@@ -1,9 +1,9 @@
 import { describe, beforeEach, afterEach, it, expect, vi } from "vitest";
-import globalScope from "../../../../../utils/global_scope";
+import isNullOrUndefined from "../../../../../utils/is_null_or_undefined";
 import probeDecodingInfos from "../../probers/decodingInfo";
 import type { IMediaConfiguration } from "../../types";
 
-const oldNavigator = globalScope.navigator;
+const origMediaCapabilities = navigator.mediaCapabilities;
 
 /**
  * Stub decodingInfo API to resolve.
@@ -23,34 +23,22 @@ function stubDecodingInfo(isSupported: boolean, mustReject?: boolean) {
 
   const mockMediaCapabilities = {
     decodingInfo: decodingInfoStub,
-  } as unknown as MediaCapabilities;
+  };
 
-  Object.defineProperty(navigator, "mediaCapabilities", {
-    get() {
-      return mockMediaCapabilities;
-    },
-  });
+  // @ts-expect-error: `navigator.mediaCapabilities` is read-only normally, for
+  // now, we're going through JSDom through so that's OK.
+  navigator.mediaCapabilities = mockMediaCapabilities;
   return decodingInfoStub;
 }
 
 describe("MediaCapabilitiesProber probers - decodingInfo", () => {
   beforeEach(() => {
     vi.resetModules();
-
-    // Ugly trick to authorize the resetting of the `navigator` property:
-    //   1. We redefine what window.navigator points to so it can be modified.
-    //      We don't care about its value here.
-    //   2. We're now able to remove it from `window`.
-    //   3. We now redefine it as an empty object.
-    Object.defineProperty(globalScope, "navigator", {});
-    // @ts-expect-error: part of the aforementioned trick
-    delete globalScope.navigator;
-    // @ts-expect-error: part of the aforementioned trick
-    globalScope.navigator = {};
   });
-
   afterEach(() => {
-    globalScope.navigator = oldNavigator;
+    // @ts-expect-error: `navigator.mediaCapabilities` is read-only normally, for
+    // now, we're going through JSDom through so that's OK.
+    navigator.mediaCapabilities = origMediaCapabilities;
   });
 
   it("should throw if no video and audio config", async () => {
@@ -111,10 +99,6 @@ describe("MediaCapabilitiesProber probers - decodingInfo", () => {
       expect(decodingInfoStub).not.toHaveBeenCalled();
     }
     expect(thrownException).toEqual(true);
-    return probeDecodingInfos(configuration).catch(({ message }: { message: string }) => {
-      expect(message).toEqual("Not enough arguments for calling mediaCapabilites.");
-      expect(decodingInfoStub).not.toHaveBeenCalled();
-    });
   });
 
   it("should throw if no type in config", async () => {
@@ -153,19 +137,42 @@ describe("MediaCapabilitiesProber probers - decodingInfo", () => {
   });
 
   it("should throw if API mediaCapabilities not available", async () => {
-    await expect(probeDecodingInfos({})).rejects.toThrowError(
-      "navigator.mediaCapabilites.decodingInfo is not available",
+    // @ts-expect-error: `navigator.mediaCapabilities` is read-only normally, for
+    // now, we're going through JSDom through so that's OK.
+    delete navigator.mediaCapabilities;
+    return probeDecodingInfos({}).then(
+      () => {
+        throw new Error("Should not succeed");
+      },
+      (err: Error) => {
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toEqual(
+          "navigator.mediaCapabilites.decodingInfo is not available",
+        );
+      },
     );
   });
 
   it("should throw if API decodingInfo not available", async () => {
-    Object.defineProperty(navigator, "mediaCapabilities", {
-      get() {
-        return {};
+    if (!isNullOrUndefined(navigator.mediaCapabilities)) {
+      // @ts-expect-error: `navigator.mediaCapabilities` is read-only normally, for
+      // now, we're going through JSDom through so that's OK.
+      delete navigator.mediaCapabilities.decodingInfo;
+    } else {
+      // @ts-expect-error: `navigator.mediaCapabilities` is read-only normally, for
+      // now, we're going through JSDom through so that's OK.
+      navigator.mediaCapabilities = {};
+    }
+    return probeDecodingInfos({}).then(
+      () => {
+        throw new Error("Should not succeed");
       },
-    });
-    await expect(probeDecodingInfos({})).rejects.toThrowError(
-      "navigator.mediaCapabilites.decodingInfo is not available",
+      (err: Error) => {
+        expect(err).toBeInstanceOf(Error);
+        expect(err.message).toEqual(
+          "navigator.mediaCapabilites.decodingInfo is not available",
+        );
+      },
     );
   });
 

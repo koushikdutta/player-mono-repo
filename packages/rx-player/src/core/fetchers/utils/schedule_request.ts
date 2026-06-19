@@ -20,6 +20,7 @@ import type { ICdnMetadata } from "../../../parsers/manifest";
 import cancellableSleep from "../../../utils/cancellable_sleep";
 import getFuzzedDelay from "../../../utils/get_fuzzed_delay";
 import getTimestamp from "../../../utils/monotonic_timestamp";
+import noop from "../../../utils/noop";
 import { RequestError } from "../../../utils/request";
 import type { CancellationSignal } from "../../../utils/task_canceller";
 import TaskCanceller from "../../../utils/task_canceller";
@@ -306,7 +307,7 @@ export async function scheduleRequestWithCdns<T>(
       return requestCdn(nextWantedCdn);
     }
 
-    const canceller = new TaskCanceller("Request Backoff");
+    const canceller = new TaskCanceller();
     const unlinkCanceller = canceller.linkToSignal(cancellationSignal);
     return new Promise<T>((res, rej) => {
       cdnPrioritizer?.addEventListener(
@@ -314,13 +315,13 @@ export async function scheduleRequestWithCdns<T>(
         () => {
           const updatedPrioritaryCdn = getCdnToRequest();
           if (cancellationSignal.isCancelled()) {
-            return;
+            throw cancellationSignal.cancellationError;
           }
           if (updatedPrioritaryCdn === undefined) {
             return cleanAndReject(prevRequestError);
           }
           if (updatedPrioritaryCdn !== nextWantedCdn) {
-            canceller.cancel("new prioritized CDN");
+            canceller.cancel();
             waitPotentialBackoffAndRequest(updatedPrioritaryCdn, prevRequestError).then(
               cleanAndResolve,
               cleanAndReject,
@@ -332,10 +333,7 @@ export async function scheduleRequestWithCdns<T>(
 
       cancellableSleep(blockedFor, canceller.signal).then(
         () => requestCdn(nextWantedCdn).then(cleanAndResolve, cleanAndReject),
-        (err) =>
-          cleanAndReject(
-            cancellationSignal.isCancelled() ? cancellationSignal.cancellationError : err,
-          ),
+        noop,
       );
 
       function cleanAndResolve(response: T) {

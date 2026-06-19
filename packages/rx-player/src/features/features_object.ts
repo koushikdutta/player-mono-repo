@@ -27,7 +27,7 @@ const features: IFeaturesObject = {
   decrypt: null,
   htmlTextDisplayer: null,
   htmlTextTracksParsers: {},
-  monothread: null,
+  mainThreadMediaSourceInit: null,
   multithread: null,
   nativeTextDisplayer: null,
   nativeTextTracksParsers: {},

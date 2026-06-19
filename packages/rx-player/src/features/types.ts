@@ -15,15 +15,11 @@
  */
 
 import type { IMediaElement } from "../compat/browser_compatibility_types";
-import type IInitializeCoreEntry from "../core/entry";
 import type { SegmentSink } from "../core/segment_sinks";
-import type {
-  WorkerCoreInterface,
-  MonoThreadCoreInterface,
-} from "../main_thread/core_interface/types";
 import type ContentDecryptor from "../main_thread/decrypt";
 import type DirectFileContentInitializer from "../main_thread/init/directfile_content_initializer";
 import type MediaSourceContentInitializer from "../main_thread/init/media_source_content_initializer";
+import type MultiThreadContentInitializer from "../main_thread/init/multi_thread_content_initializer";
 import type HTMLTextDisplayer from "../main_thread/text_displayer/html";
 import type NativeTextDisplayer from "../main_thread/text_displayer/native/native_text_displayer";
 import type MediaElementTracksStore from "../main_thread/tracks_store/media_element_tracks_store";
@@ -118,29 +114,14 @@ export interface IFeaturesObject {
    * Feature allowing to load contents through MediaSource API through the
    * main thread.
    */
-  monothread: {
-    /** Class to load a content through the MediaSource API. */
-    init: typeof MediaSourceContentInitializer;
-    /** The RxPlayer's core logic. */
-    initializeCoreEntry: typeof IInitializeCoreEntry;
-    /**
-     * Class allowing to exchange messages with the RxPlayer's `core`, here
-     * running in `coreEntry`
-     */
-    coreInterface: typeof MonoThreadCoreInterface;
-  } | null;
+  mainThreadMediaSourceInit: typeof MediaSourceContentInitializer | null;
   /**
    * Features allowing to load contents through MediaSource API through
    * a WebWorker.
    */
   multithread: {
-    /** Class to load a content through the MediaSource API. */
-    init: typeof MediaSourceContentInitializer;
-    /**
-     * Class allowing to exchange messages with the RxPlayer's `core`, here
-     * running in another thread.
-     */
-    coreInterface: typeof WorkerCoreInterface;
+    /** Class to load a content through MediaSource API via a WebWorker. */
+    init: typeof MultiThreadContentInitializer;
   } | null;
   /**
    * Function for loading and parsing contents through various protocols, by

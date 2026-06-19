@@ -30,7 +30,7 @@ You can also be warned of any non-fatal error by:
 
 All of those are in essence `Error` instances with added information.
 
-This supplementary information is described in this page.
+Those supplementary information are described in this page.
 
 ## Structure of an Error
 
@@ -92,11 +92,8 @@ They all have a `type` property equal to `"MEDIA_ERROR"`.
 
 Depending on its `code` property (listed below), a `MEDIA_ERROR` may also have a
 supplementary `tracksInfo` property, describing the track(s) related to the issue. The
-format of that property is described in the chapter below listed codes, and the codes for
+format of that property is decribed in the chapter below listed codes, and the codes for
 which it is set are indicated in the corresponding code's description below.
-
-Depending on its `code` property, a `MEDIA_ERROR` may also have a supplementary `timeInfo`
-property, describing the position-related bounds linked to the issue.
 
 #### codes
 
@@ -175,16 +172,10 @@ An error of `type` `MEDIA_ERROR` can have the following codes (`code` property):
   lead to stalling indefinitely as the player won't be able to download new segments
   arround the current time.
 
-  For those errors, the `timeInfo` property is set. It indicates which position was
-  considered too low and the corresponding manifest bounds.
-
 - `"MEDIA_TIME_AFTER_MANIFEST"`: The current time in the media is after what is currently
   declared in the [Manifest](../Getting_Started/Glossary.md#manifest). This can lead to
   stalling indefinitely as the player won't be able to download new segments arround the
   current time.
-
-  For those errors, the `timeInfo` property is set. It indicates which position was
-  considered too high and the corresponding manifest bounds.
 
 - `"DISCONTINUITY_ENCOUNTERED"`: A discontinuity (i.e. a hole in the media buffer) has
   been encontered and seeked over.
@@ -241,27 +232,6 @@ Each object has two sub-properties:
 - `track`: Characteristics of the track. Its format depends on the `type` property and is
   described below.
 
-#### `timeInfo` property
-
-As described in the corresponding code's documentation, a supplementary `timeInfo`
-property may be set on `MEDIA_ERROR` for some time-related errors.
-
-That property is set for:
-
-- `"MEDIA_TIME_BEFORE_MANIFEST"`
-- `"MEDIA_TIME_AFTER_MANIFEST"`
-
-When present, `timeInfo` is an object with the following properties:
-
-- `position` (`number`): The considered playback position that triggered the warning or
-  error.
-
-- `minPosition` (`number`): The minimum safe position currently known by the player for
-  that content.
-
-- `maxPosition` (`number`): The maximum safe position currently known by the player for
-  that content.
-
 ##### For video tracks
 
 When `tracksInfo[].type` is set to `"video"`, `track` describes a video track. It contains
@@ -302,7 +272,7 @@ the following properties:
     make sense here.
 
   - `decipherable` (`Boolean|undefined`): If `true` the Representation can be deciphered
-    (if it had DRM-related protection).
+    (in the eventuality it had DRM-related protection).
 
 - `signInterpreted` (`Boolean|undefined`): If set to `true`, this track is known to
   contain an interpretation in sign language. If set to `false`, the track is known to not
@@ -316,10 +286,10 @@ the following properties:
 - `trickModeTracks` (`Array.<Object> | undefined`): Trick mode video tracks attached to
   this video track.
 
-  Each of those objects contains the same properties as a regular video track (same
-  properties as what is documented here).
+  Each of those objects contain the same properties that a regular video track (same
+  properties than what is documented here).
 
-  If this property is either `undefined` or not set, then this track has no linked
+  It this property is either `undefined` or not set, then this track has no linked
   trickmode video track.
 
 ##### For audio tracks
@@ -343,7 +313,7 @@ contains the following properties:
 
 - `dub` (`Boolean|undefined`): If set to `true`, this audio track is a "dub", meaning it
   was recorded in another language than the original. If set to `false`, we know that this
-  audio track is in an original language. This property is `undefined` if we do not know
+  audio track is in an original language. This property is `undefined` if we do not known
   whether it is in an original language.
 
 - `label` (`string|undefined`): A human readable label that may be displayed in the user
@@ -372,8 +342,8 @@ contains the following properties:
     make sense here.
 
   - `decipherable` (`Boolean|undefined`): If `true` the Representation can be deciphered
-    (if it had DRM-related protection). If `false`, it cannot. If `undefined` or not set,
-    it is unknown if it can or cannot be deciphered.
+    (in the eventuality it had DRM-related protection). If `false`, it cannot. If
+    `undefined` or not set, it is unknown if it can or cannot be deciphered.
 
 ##### For text tracks
 

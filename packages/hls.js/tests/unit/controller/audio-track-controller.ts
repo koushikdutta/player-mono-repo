@@ -1,11 +1,11 @@
-import { expect, use } from 'chai';
+import chai from 'chai';
 import sinon from 'sinon';
 import sinonChai from 'sinon-chai';
 import AudioTrackController from '../../../src/controller/audio-track-controller';
 import { Events } from '../../../src/events';
 import Hls from '../../../src/hls';
 import { LevelDetails } from '../../../src/loader/level-details';
-import { LoaderContextType } from '../../../src/types/loader';
+import { PlaylistContextType } from '../../../src/types/loader';
 import { AttrList } from '../../../src/utils/attr-list';
 import type {
   ComponentAPI,
@@ -21,7 +21,8 @@ import type {
   MediaPlaylist,
 } from '../../../src/types/media-playlist';
 
-use(sinonChai);
+chai.use(sinonChai);
+const expect = chai.expect;
 
 type HlsTestable = Omit<
   Hls,
@@ -474,7 +475,7 @@ describe('AudioTrackController', function () {
         details: Hls.ErrorDetails.AUDIO_TRACK_LOAD_ERROR,
         fatal: false,
         context: {
-          type: LoaderContextType.AUDIO_TRACK,
+          type: PlaylistContextType.AUDIO_TRACK,
           id: currentTrackId,
           groupId: currentGroupId,
         } as any,
@@ -484,104 +485,6 @@ describe('AudioTrackController', function () {
         'track index/id is not changed as there is no redundant track to choose from',
       ).to.equal(4);
       expect(checkRetry).to.have.been.calledOnce;
-    });
-  });
-
-  describe('nextAudioTrack', function () {
-    beforeEach(function () {
-      hls.levelController = {
-        levels: [
-          {
-            audioGroups: ['1'],
-          },
-        ],
-      };
-      audioTrackController.tracks = tracks;
-      audioTrackController.onLevelLoading(Events.LEVEL_LOADING, {
-        level: 0,
-      });
-    });
-
-    it('should set next audio track with flushImmediate=false', function () {
-      const triggerSpy = sinon.spy(hls, 'trigger');
-      audioTrackController.nextAudioTrack = 1;
-
-      expect(audioTrackController.trackId).to.equal(1);
-      expect(triggerSpy).to.have.been.calledWith(
-        Events.AUDIO_TRACK_SWITCHING,
-        sinon.match({
-          id: 1,
-          flushImmediate: false,
-        }),
-      );
-    });
-
-    it('should set selectDefaultTrack to false when nextAudioTrack is set from API', function () {
-      (audioTrackController as any).selectDefaultTrack = true;
-      audioTrackController.nextAudioTrack = 1;
-      expect((audioTrackController as any).selectDefaultTrack).to.be.false;
-    });
-  });
-
-  describe('setAudioOption with flushImmediate', function () {
-    beforeEach(function () {
-      hls.levelController = {
-        levels: [
-          {
-            audioGroups: ['1'],
-          },
-        ],
-      };
-      audioTrackController.tracks = tracks;
-      audioTrackController.onLevelLoading(Events.LEVEL_LOADING, {
-        level: 0,
-      });
-    });
-
-    it('should pass flushImmediate=true to AUDIO_TRACK_SWITCHING when specified in AudioSelectionOption', function () {
-      const triggerSpy = sinon.spy(hls, 'trigger');
-      (audioTrackController as any).setAudioOption({
-        name: 'B',
-        flushImmediate: true,
-      });
-
-      expect(triggerSpy).to.have.been.calledWith(
-        Events.AUDIO_TRACK_SWITCHING,
-        sinon.match({
-          id: 1,
-          flushImmediate: true,
-        }),
-      );
-    });
-  });
-
-  describe('audioTrack with flushImmediate', function () {
-    beforeEach(function () {
-      hls.levelController = {
-        levels: [
-          {
-            audioGroups: ['1'],
-          },
-        ],
-      };
-      audioTrackController.tracks = tracks;
-      audioTrackController.onLevelLoading(Events.LEVEL_LOADING, {
-        level: 0,
-      });
-    });
-
-    it('should set audio track with flushImmediate=true by default', function () {
-      const triggerSpy = sinon.spy(hls, 'trigger');
-      audioTrackController.audioTrack = 1;
-
-      expect(audioTrackController.trackId).to.equal(1);
-      expect(triggerSpy).to.have.been.calledWith(
-        Events.AUDIO_TRACK_SWITCHING,
-        sinon.match({
-          id: 1,
-          flushImmediate: true,
-        }),
-      );
     });
   });
 });

@@ -1,26 +1,16 @@
 import { describe, beforeEach, it, expect, vi } from "vitest";
 import globalScope from "../../../../../utils/global_scope";
-import convertPayloadToHTML from "../convert_payload_to_html";
-
-const mocks = vi.hoisted(() => {
-  return {
-    createStyledElement: vi.fn(),
-  };
-});
-vi.mock("../create_styled_element", () => ({
-  default: mocks.createStyledElement,
-}));
+import type IConvertPayloadToHTML from "../convert_payload_to_html";
 
 describe("parsers - webvtt - convertPayloadToHTML", () => {
   beforeEach(() => {
     vi.resetModules();
-    mocks.createStyledElement.mockReset();
   });
 
   const gs = globalScope as {
     DOMParser: unknown;
   };
-  it("should return empty payload when input text is empty", () => {
+  it("should return empty payload when input text is empty", async () => {
     const spyParseFromString = vi.fn(() => {
       return {
         body: {
@@ -36,13 +26,20 @@ describe("parsers - webvtt - convertPayloadToHTML", () => {
       }
     };
 
+    const spy = vi.fn();
+    vi.doMock("../create_styled_element", () => ({
+      default: spy,
+    }));
+
+    const convertPayloadToHTML = (await vi.importActual("../convert_payload_to_html"))
+      .default as typeof IConvertPayloadToHTML;
     expect(convertPayloadToHTML("", {})).toEqual([]);
     expect(spyParseFromString).toHaveBeenCalledTimes(1);
-    expect(mocks.createStyledElement).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
     gs.DOMParser = origDOMParser;
   });
 
-  it("should convert normal input text with no style", () => {
+  it("should convert normal input text with no style", async () => {
     const innerText = "<b></b>Hello";
     const bNode = document.createElement("b");
     const textNode = document.createTextNode("Hello");
@@ -56,13 +53,16 @@ describe("parsers - webvtt - convertPayloadToHTML", () => {
 
     const span = document.createElement("span");
     span.textContent = "Hello";
-    mocks.createStyledElement.mockImplementation((input: Node) => {
+    const spyCreateStyledElement = vi.fn((input: Node) => {
       if (input.nodeName === bNode.nodeName) {
         return bNode;
       } else if (input.nodeName === textNode.nodeName) {
         return span;
       }
     });
+    vi.doMock("../create_styled_element", () => ({
+      default: spyCreateStyledElement,
+    }));
 
     const origDOMParser = gs.DOMParser;
     gs.DOMParser = class MockDOMParser {
@@ -71,9 +71,11 @@ describe("parsers - webvtt - convertPayloadToHTML", () => {
       }
     };
 
+    const convertPayloadToHTML = (await vi.importActual("../convert_payload_to_html"))
+      .default as typeof IConvertPayloadToHTML;
     expect(convertPayloadToHTML(innerText, {})).toEqual([bNode, span]);
     expect(spyParseFromString).toHaveBeenCalledTimes(1);
-    expect(mocks.createStyledElement).toHaveBeenCalledTimes(2);
+    expect(spyCreateStyledElement).toHaveBeenCalledTimes(2);
     gs.DOMParser = origDOMParser;
   });
 });

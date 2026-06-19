@@ -1,23 +1,31 @@
 import { describe, beforeEach, it, expect, vi } from "vitest";
-import addFeatures from "../add_features";
+import type IAddFeatures from "../add_features";
 import type { IFeature } from "../types";
-
-vi.mock("../features_object", () => {
-  return {
-    default: { a: 412 },
-  };
-});
 
 describe("Features - addFeatures", () => {
   beforeEach(() => {
     vi.resetModules();
   });
 
-  it("should do nothing if an empty array is given", () => {
+  it("should do nothing if an empty array is given", async () => {
+    const feat = {};
+    vi.doMock("../features_object", () => ({
+      default: feat,
+    }));
+    const addFeatures = (await vi.importActual("../add_features"))
+      .default as typeof IAddFeatures;
+
     expect(() => addFeatures([])).not.toThrow();
   });
 
-  it("should throw if something different than a function is given", () => {
+  it("should throw if something different than a function is given", async () => {
+    const feat = {};
+    vi.doMock("../features_object", () => ({
+      default: feat,
+    }));
+    const addFeatures = (await vi.importActual("../add_features"))
+      .default as typeof IAddFeatures;
+
     expect(() => addFeatures([5 as unknown as IFeature])).toThrow(
       new Error("Unrecognized feature"),
     );
@@ -31,13 +39,20 @@ describe("Features - addFeatures", () => {
     ).toThrow(new Error("Unrecognized feature"));
   });
 
-  it("should call the given functions with the features object in argument", () => {
+  it("should call the given functions with the features object in argument", async () => {
+    const feat = { a: 412 };
+    vi.doMock("../features_object", () => ({
+      default: feat,
+    }));
+    const addFeatures = (await vi.importActual("../add_features"))
+      .default as typeof IAddFeatures;
+
     const fakeFeat1 = vi.fn();
     const fakeFeat2 = vi.fn();
     addFeatures([fakeFeat1, fakeFeat2]);
     expect(fakeFeat1).toHaveBeenCalledTimes(1);
-    expect(fakeFeat1).toHaveBeenCalledWith({ a: 412 });
+    expect(fakeFeat1).toHaveBeenCalledWith(feat);
     expect(fakeFeat2).toHaveBeenCalledTimes(1);
-    expect(fakeFeat2).toHaveBeenCalledWith({ a: 412 });
+    expect(fakeFeat2).toHaveBeenCalledWith(feat);
   });
 });

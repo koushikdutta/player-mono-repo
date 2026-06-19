@@ -128,9 +128,9 @@ export default class TextSegmentSink extends SegmentSink {
     return this._pendingOperations.map((p) => p.operation);
   }
 
-  public dispose(reason: string | undefined): void {
+  public dispose(): void {
     log.debug("Stream", "Disposing TextSegmentSink");
-    this._sender.stop(reason);
+    this._sender.reset();
   }
 
   private _addToOperationQueue(
@@ -191,7 +191,6 @@ function assertChunkIsTextTrackSegmentData(
   chunk: unknown,
 ): asserts chunk is ITextTracksBufferSegmentData {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
     (__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.PRODUCTION as number)
   ) {
     return;
@@ -274,7 +273,7 @@ export interface ITextDisplayerInterface {
   /**
    * @see ITextDisplayer
    */
-  stop(reason: string | undefined): void;
+  stop(): void;
 }
 
 /*
@@ -286,7 +285,6 @@ export interface ITextDisplayerInterface {
  * It doesn't correspond at all to real code that will be called. This is just
  * a hack to tell TypeScript to perform that check.
  */
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
 if ((__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.DEV as number)) {
   // @ts-expect-error: unused function for type checking
   function _checkType(input: ITextTrackSegmentData): void {

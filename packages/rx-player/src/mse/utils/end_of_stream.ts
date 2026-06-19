@@ -82,13 +82,13 @@ export default function triggerEndOfStream(
 
   log.debug("mse", "Waiting SourceBuffers to be updated before calling endOfStream.");
 
-  const innerCanceller = new TaskCanceller("EndOfStream current iteration");
+  const innerCanceller = new TaskCanceller();
   innerCanceller.linkToSignal(cancelSignal);
   for (const sourceBuffer of updatingSourceBuffers) {
     onSourceBufferUpdate(
       sourceBuffer,
       () => {
-        innerCanceller.cancel("SourceBuffer update");
+        innerCanceller.cancel();
         triggerEndOfStream(mediaSource, cancelSignal);
       },
       innerCanceller.signal,
@@ -98,7 +98,7 @@ export default function triggerEndOfStream(
   onRemoveSourceBuffers(
     sourceBuffers,
     () => {
-      innerCanceller.cancel("SourceBuffer remove");
+      innerCanceller.cancel();
       triggerEndOfStream(mediaSource, cancelSignal);
     },
     innerCanceller.signal,
@@ -115,14 +115,14 @@ export function maintainEndOfStream(
   mediaSource: IMediaSource,
   cancelSignal: CancellationSignal,
 ): void {
-  let endOfStreamCanceller = new TaskCanceller("EndOfStream");
+  let endOfStreamCanceller = new TaskCanceller();
   endOfStreamCanceller.linkToSignal(cancelSignal);
   onSourceOpen(
     mediaSource,
     () => {
       log.debug("mse", "MediaSource re-opened while end-of-stream is active");
-      endOfStreamCanceller.cancel("MediaSource re-opened");
-      endOfStreamCanceller = new TaskCanceller("EndOfStream");
+      endOfStreamCanceller.cancel();
+      endOfStreamCanceller = new TaskCanceller();
       endOfStreamCanceller.linkToSignal(cancelSignal);
       triggerEndOfStream(mediaSource, endOfStreamCanceller.signal);
     },

@@ -2,10 +2,10 @@ import type { IMediaElement } from "../../../compat/browser_compatibility_types"
 import isCodecSupported from "../../../compat/is_codec_supported";
 import type { IManifestMetadata } from "../../../manifest";
 import type Manifest from "../../../manifest/classes";
+import type { ICodecSupportInfo } from "../../../multithread_types";
 import isNullOrUndefined from "../../../utils/is_null_or_undefined";
 import type ContentDecryptor from "../../decrypt";
 import { ContentDecryptorState } from "../../decrypt";
-import type { ICodecSupportInfo } from "../../types";
 
 /**
  * Returns a list of all codecs that the support is not known yet on the given
@@ -36,12 +36,10 @@ export function getCodecsWithUnknownSupport(
       }
       for (const representation of adaptation.representations) {
         if (representation.isSupported === undefined) {
-          for (const codec of representation.baseCodecs ?? []) {
-            codecsWithUnknownSupport.push({
-              mimeType: representation.mimeType ?? "",
-              codec,
-            });
-          }
+          codecsWithUnknownSupport.push({
+            mimeType: representation.mimeType ?? "",
+            codec: representation.codecs?.[0] ?? "",
+          });
         }
       }
     }
@@ -153,7 +151,7 @@ export function updateManifestCodecSupport(
 
         const isEncrypted = representation.contentProtections !== undefined;
         const mimeType = representation.mimeType ?? "";
-        let codecs = representation.baseCodecs ?? [];
+        let codecs = representation.codecs ?? [];
         if (codecs.length === 0) {
           codecs = [""];
         }
@@ -171,7 +169,7 @@ export function updateManifestCodecSupport(
             hasCodecWithUndefinedSupport = true;
           } else if (representation.isSupported) {
             hasSupportedCodec = true;
-            representation.chosenCodec = codec; // we found the first compatible codec
+            representation.codecs = [codec];
 
             // Don't test subsequent codecs for that Representation
             break;

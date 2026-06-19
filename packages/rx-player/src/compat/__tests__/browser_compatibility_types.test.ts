@@ -1,11 +1,7 @@
 import { describe, beforeEach, it, expect, vi } from "vitest";
 import globalScope from "../../utils/global_scope";
 
-// FIXME: fix that one. Mocking properties used in global scope doesn't seem to
-// work: each `importActual` does not seem to trigger a file execution, only the
-// first one does.
-// Only in vitest's browser mode.
-describe.skip("compat - browser compatibility types", () => {
+describe("compat - browser compatibility types", () => {
   interface IFakeWindow {
     MediaSource?: unknown;
     MozMediaSource?: unknown;
@@ -19,6 +15,10 @@ describe.skip("compat - browser compatibility types", () => {
   });
 
   it("should use the native MediaSource if defined", async () => {
+    vi.doMock("../../utils/is_node", () => ({
+      default: false,
+    }));
+
     const origMediaSource = gs.MediaSource;
     const origMozMediaSource = gs.MozMediaSource;
     const origWebKitMediaSource = gs.WebKitMediaSource;
@@ -31,8 +31,7 @@ describe.skip("compat - browser compatibility types", () => {
     gs.MSMediaSource = { a: 4 };
     gs.ManagedMediaSource = { a: 5 };
 
-    const MediaSource_ = (await vi.importActual("../browser_compatibility_types.ts"))
-      .MediaSource_ as typeof MediaSource;
+    const { MediaSource_ } = await vi.importActual("../browser_compatibility_types");
     expect(MediaSource_).toEqual({ a: 1 });
 
     gs.MediaSource = origMediaSource;
@@ -43,6 +42,10 @@ describe.skip("compat - browser compatibility types", () => {
   });
 
   it("should use MozMediaSource if defined and MediaSource is not", async () => {
+    vi.doMock("../../utils/is_node", () => ({
+      default: false,
+    }));
+
     const origMediaSource = gs.MediaSource;
     const origMozMediaSource = gs.MozMediaSource;
     const origWebKitMediaSource = gs.WebKitMediaSource;
@@ -54,8 +57,7 @@ describe.skip("compat - browser compatibility types", () => {
     gs.WebKitMediaSource = undefined;
     gs.MSMediaSource = undefined;
 
-    const MediaSource_ = (await vi.importActual("../browser_compatibility_types.ts"))
-      .MediaSource_ as typeof MediaSource;
+    const { MediaSource_ } = await vi.importActual("../browser_compatibility_types");
     expect(MediaSource_).toEqual({ a: 2 });
 
     gs.MediaSource = origMediaSource;
@@ -66,6 +68,10 @@ describe.skip("compat - browser compatibility types", () => {
   });
 
   it("should use WebKitMediaSource if defined and MediaSource is not", async () => {
+    vi.doMock("../../utils/is_node", () => ({
+      default: false,
+    }));
+
     const origMediaSource = gs.MediaSource;
     const origMozMediaSource = gs.MozMediaSource;
     const origWebKitMediaSource = gs.WebKitMediaSource;
@@ -77,8 +83,7 @@ describe.skip("compat - browser compatibility types", () => {
     gs.WebKitMediaSource = { a: 3 };
     gs.MSMediaSource = undefined;
 
-    const MediaSource_ = (await vi.importActual("../browser_compatibility_types.ts"))
-      .MediaSource_ as typeof MediaSource;
+    const { MediaSource_ } = await vi.importActual("../browser_compatibility_types");
     expect(MediaSource_).toEqual({ a: 3 });
 
     gs.MediaSource = origMediaSource;
@@ -89,6 +94,10 @@ describe.skip("compat - browser compatibility types", () => {
   });
 
   it("should use MSMediaSource if defined and MediaSource is not", async () => {
+    vi.doMock("../../utils/is_node", () => ({
+      default: false,
+    }));
+
     const origMediaSource = gs.MediaSource;
     const origMozMediaSource = gs.MozMediaSource;
     const origWebKitMediaSource = gs.WebKitMediaSource;
@@ -100,8 +109,7 @@ describe.skip("compat - browser compatibility types", () => {
     gs.WebKitMediaSource = undefined;
     gs.MSMediaSource = { a: 4 };
 
-    const MediaSource_ = (await vi.importActual("../browser_compatibility_types.ts"))
-      .MediaSource_ as typeof MediaSource;
+    const { MediaSource_ } = await vi.importActual("../browser_compatibility_types");
     expect(MediaSource_).toEqual({ a: 4 });
 
     gs.MediaSource = origMediaSource;
@@ -112,6 +120,10 @@ describe.skip("compat - browser compatibility types", () => {
   });
 
   it("should use ManagedMediaSource if defined and MediaSource is not", async () => {
+    vi.doMock("../../utils/is_node", () => ({
+      default: false,
+    }));
+
     const origMediaSource = gs.MediaSource;
     const origMozMediaSource = gs.MozMediaSource;
     const origWebKitMediaSource = gs.WebKitMediaSource;
@@ -124,8 +136,7 @@ describe.skip("compat - browser compatibility types", () => {
     gs.MSMediaSource = undefined;
     gs.ManagedMediaSource = { a: 5 };
 
-    const MediaSource_ = (await vi.importActual("../browser_compatibility_types.ts"))
-      .MediaSource_ as typeof MediaSource;
+    const { MediaSource_ } = await vi.importActual("../browser_compatibility_types");
     expect(MediaSource_).toEqual({ a: 5 });
 
     gs.MediaSource = origMediaSource;

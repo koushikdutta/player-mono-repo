@@ -1,5 +1,3 @@
-// @ts-check
-
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 

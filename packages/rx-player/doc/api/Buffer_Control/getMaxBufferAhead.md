@@ -7,7 +7,7 @@ Returns the maximum kept buffer ahead of the current position, in seconds.
 This setting can be updated either by:
 
 - calling the `setMaxBufferAhead` method.
-- instantiating an RxPlayer with a `maxBufferAhead` property set.
+- instanciating an RxPlayer with a `maxBufferAhead` property set.
 
 ## Syntax
 

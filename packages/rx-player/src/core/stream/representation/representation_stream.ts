@@ -33,7 +33,6 @@ import type {
   IParsedInitSegmentPayload,
   IParsedSegmentPayload,
 } from "../../fetchers/segment/segment_queue";
-import EncryptionDataNotifier from "./encryption_data_notifier";
 import type {
   IQueuedSegment,
   IRepresentationStreamArguments,
@@ -103,7 +102,7 @@ export default function RepresentationStream<TSegmentDataType>(
   const bufferType = adaptation.type;
 
   /** `TaskCanceller` stopping operations performed by the `RepresentationStream` */
-  const canceller = new TaskCanceller("RepresentationStream " + bufferType);
+  const canceller = new TaskCanceller();
   canceller.linkToSignal(parentCancelSignal);
 
   /** Saved initialization segment state for this representation. */
@@ -126,29 +125,42 @@ export default function RepresentationStream<TSegmentDataType>(
     initSegmentState.isLoaded = true;
   }
 
-  const drmNotifier = new EncryptionDataNotifier({
-    drmSystemId,
-    representation,
-    notify: (encryptionData) =>
+  /**
+   * `true` if the event notifying about encryption data has already been
+   * constructed.
+   * Allows to avoid sending multiple times protection events.
+   */
+  let hasSentEncryptionData = false;
+
+  // If the DRM system id is already known, and if we already have encryption data
+  // for it, we may not need to wait until the initialization segment is loaded to
+  // signal required protection data, thus performing License negotiations sooner
+  if (drmSystemId !== undefined) {
+    const encryptionData = representation.getEncryptionData(drmSystemId);
+
+    // If some key ids are not known yet, it may be safer to wait for this initialization
+    // segment to be loaded first
+    if (
+      encryptionData.length > 0 &&
+      encryptionData.every((e) => e.keyIds !== undefined)
+    ) {
+      hasSentEncryptionData = true;
       callbacks.encryptionDataEncountered(
         encryptionData.map((d) => objectAssign({ content }, d)),
-      ),
-  });
-  if (canceller.isUsed()) {
-    return;
+      );
+      if (canceller.isUsed()) {
+        return; // previous callback has stopped everything by side-effect
+      }
+    }
   }
 
-  segmentQueue.addEventListener(
-    "error",
-    (err) => {
-      if (canceller.signal.isCancelled()) {
-        return; // ignore post requests-cancellation loading-related errors,
-      }
-      canceller.cancel("RepresentationStream: SegmentQueue err"); // Stop every operations
-      callbacks.error(err);
-    },
-    canceller.signal,
-  );
+  segmentQueue.addEventListener("error", (err) => {
+    if (canceller.signal.isCancelled()) {
+      return; // ignore post requests-cancellation loading-related errors,
+    }
+    canceller.cancel(); // Stop every operations
+    callbacks.error(err);
+  });
   segmentQueue.addEventListener("parsedInitSegment", onParsedChunk, canceller.signal);
   segmentQueue.addEventListener("parsedMediaSegment", onParsedChunk, canceller.signal);
   segmentQueue.addEventListener("emptyQueue", checkStatus, canceller.signal);
@@ -180,14 +192,10 @@ export default function RepresentationStream<TSegmentDataType>(
   );
 
   /** Emit the last scheduled downloading queue for segments. */
-  const segmentsToLoadRef = segmentQueue.resetForContent(
-    content,
-    hasInitSegment,
-    "new RepresentationStream linked to SegmentQueue",
-  );
+  const segmentsToLoadRef = segmentQueue.resetForContent(content, hasInitSegment);
 
-  canceller.signal.register((err) => {
-    segmentQueue.stop(err.reason);
+  canceller.signal.register(() => {
+    segmentQueue.stop();
   });
 
   playbackObserver.listen(checkStatus, {
@@ -244,7 +252,7 @@ export default function RepresentationStream<TSegmentDataType>(
       } else if (initSegmentState.isLoaded) {
         log.warn(
           "Stream",
-          "Uninitialized index with an already loaded initialization segment",
+          "Uninitialized index with an already loaded " + "initialization segment",
           {
             bufferType,
             representationBitrate: content.representation.bitrate,
@@ -282,7 +290,7 @@ export default function RepresentationStream<TSegmentDataType>(
       });
       segmentsToLoadRef.setValue({ initSegment: null, segmentQueue: [] });
       segmentsToLoadRef.finish();
-      canceller.cancel(terminateVal.reason);
+      canceller.cancel();
       callbacks.terminating();
       return;
     } else {
@@ -313,7 +321,7 @@ export default function RepresentationStream<TSegmentDataType>(
           representationBitrate: content.representation.bitrate,
         });
         segmentsToLoadRef.finish();
-        canceller.cancel(terminateVal.reason);
+        canceller.cancel();
         callbacks.terminating();
         return;
       }
@@ -353,7 +361,29 @@ export default function RepresentationStream<TSegmentDataType>(
       | IParsedInitSegmentPayload<TSegmentDataType>
       | IParsedSegmentPayload<TSegmentDataType>,
   ): void {
-    drmNotifier.onNewProtectionData(evt.protectionData);
+    // Supplementary encryption information might have been parsed.
+    for (const protInfo of evt.protectionData) {
+      // TODO better handle use cases like key rotation by not always grouping
+      // every protection data together? To check.
+      representation.addProtectionData(
+        protInfo.initDataType,
+        protInfo.keyId,
+        protInfo.initData,
+      );
+    }
+
+    // Now that the initialization segment has been parsed - which may have
+    // included encryption information - take care of the encryption event
+    // if not already done.
+    if (!hasSentEncryptionData) {
+      const allEncryptionData = representation.getAllEncryptionData();
+      if (allEncryptionData.length > 0) {
+        callbacks.encryptionDataEncountered(
+          allEncryptionData.map((p) => objectAssign({ content }, p)),
+        );
+        hasSentEncryptionData = true;
+      }
+    }
 
     if (evt.segmentType === "init") {
       if (!representation.index.isInitialized() && evt.segmentList !== undefined) {
@@ -452,7 +482,7 @@ export default function RepresentationStream<TSegmentDataType>(
       },
       err instanceof Error ? err : null,
     );
-    canceller.cancel("RepresentationStream: fatal buffer err");
+    canceller.cancel();
     callbacks.error(err);
   }
 }

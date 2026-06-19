@@ -38,9 +38,7 @@ import type {
   IInbandEvent,
   IABRThrottlers,
   IBufferType,
-  ICoreMessage,
 } from "../../core/types";
-import { CoreMessageType } from "../../core/types";
 import type { IDefaultConfig } from "../../default_config";
 import type { IErrorCode, IErrorType } from "../../errors";
 import { ErrorCodes, ErrorTypes, formatError, MediaError } from "../../errors";
@@ -62,10 +60,13 @@ import {
   getMaximumSafePosition,
   getMinimumSafePosition,
   ManifestMetadataFormat,
+  createRepresentationFilterFromFnString,
   getPeriodForTime,
   toVideoRepresentation,
   toAudioRepresentation,
 } from "../../manifest";
+import type { IWorkerMessage } from "../../multithread_types";
+import { MainThreadMessageType, WorkerMessageType } from "../../multithread_types";
 import type { IPlaybackObservation } from "../../playback_observer";
 import MediaElementPlaybackObserver from "../../playback_observer/media_element_playback_observer";
 import type {
@@ -132,8 +133,6 @@ import type { ContentInitializer } from "../init";
 import renderThumbnail from "../render_thumbnail";
 import type { IMediaElementTracksStore, ITSPeriodObject } from "../tracks_store";
 import TracksStore from "../tracks_store";
-import { MainThreadMessageType } from "../types";
-import { canHandleTextTracks, canHandleVideoTracks } from "../utils/media_capabilities";
 import type { IParsedLoadVideoOptions, IParsedStartAtOption } from "./option_utils";
 import {
   checkReloadOptions,
@@ -180,12 +179,22 @@ try {
 
 if (isDebugModeEnabled) {
   log.setLevel("DEBUG", "full");
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
 } else if ((__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.DEV as number)) {
   log.setLevel(__LOGGER_LEVEL__.CURRENT_LEVEL, "standard");
 }
 
 const generateContentId = idGenerator();
+
+/**
+ * Options of a `loadVideo` call which are for now not supported when running
+ * in a "multithread" mode.
+ *
+ * TODO support those?
+ */
+const MULTI_THREAD_UNSUPPORTED_LOAD_VIDEO_OPTIONS = [
+  "manifestLoader",
+  "segmentLoader",
+] as const;
 
 /**
  * @class Player
@@ -261,10 +270,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     lastBitrates: { audio?: number; video?: number; text?: number };
   };
 
-  private _priv_workerData: {
-    worker: Worker;
-    messageListeners: Map<string, Array<(payload: unknown) => void>>;
-  } | null;
+  private _priv_worker: Worker | null;
 
   /**
    * Current fatal error which STOPPED the player.
@@ -439,12 +445,12 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     // See: https://bugzilla.mozilla.org/show_bug.cgi?id=1194624
     videoElement.preload = "auto";
 
-    this.version = /* PLAYER_VERSION */ "4.4.1";
+    this.version = /* PLAYER_VERSION */ "4.4.0";
     this.log = log;
     this.state = "STOPPED";
     this.videoElement = videoElement;
     Player._priv_registerVideoElement(this.videoElement);
-    const destroyCanceller = new TaskCanceller("API");
+    const destroyCanceller = new TaskCanceller();
     this._destroyCanceller = destroyCanceller;
 
     this._priv_pictureInPictureRef = getPictureOnPictureStateRef(
@@ -493,7 +499,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
 
     this._priv_lastAutoPlay = false;
 
-    this._priv_workerData = null;
+    this._priv_worker = null;
 
     const onVolumeChange = () => {
       this.trigger("volumeChange", {
@@ -523,7 +529,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
 
       // check if the user already attach worker before
       // terminate the previous worker to release the resources
-      if (this._priv_workerData !== null) {
+      if (this._priv_worker !== null) {
         if (this.state !== "STOPPED") {
           log.warn(
             "API",
@@ -536,38 +542,22 @@ class Player extends EventEmitter<IPublicAPIEvent> {
             ),
           );
         } else {
-          this._priv_workerData.worker.terminate();
-          this._priv_workerData.messageListeners.clear();
-          this._priv_workerData = null;
+          this._priv_worker.terminate();
         }
       }
 
-      let workerData: typeof Player.prototype._priv_workerData;
       if (typeof workerSettings.workerUrl === "string") {
-        workerData = {
-          worker: new Worker(workerSettings.workerUrl),
-          messageListeners: new Map(),
-        };
-      } else if ("postMessage" in workerSettings.workerUrl) {
-        workerData = {
-          worker: workerSettings.workerUrl,
-          messageListeners: new Map(),
-        };
+        this._priv_worker = new Worker(workerSettings.workerUrl);
       } else {
         const blobUrl = URL.createObjectURL(workerSettings.workerUrl);
-        workerData = {
-          worker: new Worker(blobUrl),
-          messageListeners: new Map(),
-        };
+        this._priv_worker = new Worker(blobUrl);
         URL.revokeObjectURL(blobUrl);
       }
-      this._priv_workerData = workerData;
 
-      this._priv_workerData.worker.onerror = (evt: ErrorEvent) => {
-        if (this._priv_workerData !== null) {
-          this._priv_workerData.worker.terminate();
-          this._priv_workerData.messageListeners.clear();
-          this._priv_workerData = null;
+      this._priv_worker.onerror = (evt: ErrorEvent) => {
+        if (this._priv_worker !== null) {
+          this._priv_worker.terminate();
+          this._priv_worker = null;
         }
         log.error(
           "API",
@@ -582,17 +572,13 @@ class Player extends EventEmitter<IPublicAPIEvent> {
         );
       };
       const handleInitMessages = (msg: MessageEvent) => {
-        const msgData = msg.data as unknown as ICoreMessage;
-        if (msgData.type === CoreMessageType.InitError) {
+        const msgData = msg.data as unknown as IWorkerMessage;
+        if (msgData.type === WorkerMessageType.InitError) {
           log.warn("API", "Processing InitError worker message: detaching worker");
-          if (this._priv_workerData !== null) {
-            this._priv_workerData.worker.removeEventListener(
-              "message",
-              handleInitMessages,
-            );
-            this._priv_workerData.worker.terminate();
-            this._priv_workerData.messageListeners.clear();
-            this._priv_workerData = null;
+          if (this._priv_worker !== null) {
+            this._priv_worker.removeEventListener("message", handleInitMessages);
+            this._priv_worker.terminate();
+            this._priv_worker = null;
           }
           rej(
             new WorkerInitializationError(
@@ -600,43 +586,18 @@ class Player extends EventEmitter<IPublicAPIEvent> {
               "Worker parser initialization failed: " + msgData.value.errorMessage,
             ),
           );
-        } else if (msgData.type === CoreMessageType.InitSuccess) {
+        } else if (msgData.type === WorkerMessageType.InitSuccess) {
           log.info("API", "InitSuccess received from worker.");
-          if (this._priv_workerData !== null) {
-            this._priv_workerData.worker.removeEventListener(
-              "message",
-              handleInitMessages,
-            );
+          if (this._priv_worker !== null) {
+            this._priv_worker.removeEventListener("message", handleInitMessages);
           }
           res();
         }
       };
-      const onAppDefinedMessage = (evt: MessageEvent<ICoreMessage>) => {
-        if (evt.data.type !== CoreMessageType.AppDefined) {
-          return;
-        }
-        const { name, payload } = evt.data.value;
-        const listeners = workerData.messageListeners.get(name);
-        if (listeners === undefined) {
-          return;
-        }
-        for (const listener of listeners.slice()) {
-          try {
-            listener(payload);
-          } catch (err) {
-            log.error(
-              "API",
-              "A message listener failed with an error:",
-              err instanceof Error ? err : "Unknown Error",
-            );
-          }
-        }
-      };
-      this._priv_workerData.worker.addEventListener("message", handleInitMessages);
-      this._priv_workerData.worker.addEventListener("message", onAppDefinedMessage);
+      this._priv_worker.addEventListener("message", handleInitMessages);
 
       log.debug("M-->C", "Sending message", { name: MainThreadMessageType.Init });
-      this._priv_workerData.worker.postMessage({
+      this._priv_worker.postMessage({
         type: MainThreadMessageType.Init,
         value: {
           dashWasmUrl: workerSettings.dashWasmUrl,
@@ -645,19 +606,19 @@ class Player extends EventEmitter<IPublicAPIEvent> {
           sendBackLogs: isDebugModeEnabled,
           date: Date.now(),
           timestamp: getMonotonicTimeStamp(),
-          hasVideo: canHandleVideoTracks(this.videoElement),
+          hasVideo: this.videoElement?.nodeName.toLowerCase() === "video",
         },
       });
       log.addEventListener(
         "onLogLevelChange",
         (logInfo) => {
-          if (this._priv_workerData === null) {
+          if (this._priv_worker === null) {
             return;
           }
           log.debug("M-->C", "Sending message", {
             name: MainThreadMessageType.LogLevelUpdate,
           });
-          this._priv_workerData.worker.postMessage({
+          this._priv_worker.postMessage({
             type: MainThreadMessageType.LogLevelUpdate,
             value: {
               logLevel: logInfo.level,
@@ -670,13 +631,13 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       );
 
       const sendConfigUpdates = (updates: Partial<IDefaultConfig>) => {
-        if (this._priv_workerData === null) {
+        if (this._priv_worker === null) {
           return;
         }
         log.debug("M-->C", "Sending message:", {
           name: MainThreadMessageType.ConfigUpdate,
         });
-        this._priv_workerData.worker.postMessage({
+        this._priv_worker.postMessage({
           type: MainThreadMessageType.ConfigUpdate,
           value: updates,
         });
@@ -686,57 +647,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       }
       config.addEventListener("update", sendConfigUpdates, this._destroyCanceller.signal);
     });
-  }
-
-  /**
-   * Construct Object allowing to exchange message with the worker associated to
-   * this RxPlayer instance.
-   * @returns {Object|null} Object allowing communication with the Worker
-   * associated to an `RxPlayer`'s instance.
-   * `null` if no worker is attached currently.
-   */
-  public getWorkerInterface(): IWorkerInterface | null {
-    if (this._priv_workerData === null) {
-      return null;
-    }
-    const workerData = this._priv_workerData;
-    /** @see IWorkerInterface */
-    return {
-      sendMessage(messageName: string, payload: unknown) {
-        workerData.worker.postMessage({
-          type: MainThreadMessageType.AppDefined,
-          value: {
-            name: messageName,
-            payload,
-          },
-        });
-      },
-      addMessageListener(messageName: string, callback: (x: unknown) => void) {
-        const prev = workerData.messageListeners.get(messageName);
-        if (prev === undefined) {
-          workerData.messageListeners.set(messageName, [callback]);
-        } else {
-          workerData.messageListeners.set(messageName, [...prev, callback]);
-        }
-      },
-      removeMessageListener(messageName: string, callback: (x: unknown) => void) {
-        const prev = workerData.messageListeners.get(messageName);
-        if (prev === undefined) {
-          return;
-        }
-        while (true) {
-          const indexOf = prev.indexOf(callback);
-          if (indexOf < 0) {
-            return;
-          }
-          prev.splice(indexOf, 1);
-          if (prev.length === 0) {
-            workerData.messageListeners.delete(messageName);
-            return;
-          }
-        }
-      },
-    };
   }
 
   /**
@@ -781,7 +691,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
    */
   stop(): void {
     if (this._priv_contentInfos !== null) {
-      this._priv_contentInfos.currentContentCanceller.cancel("API stop");
+      this._priv_contentInfos.currentContentCanceller.cancel();
     }
     this._priv_cleanUpCurrentContentState();
     if (this.state !== PLAYER_STATES.STOPPED) {
@@ -807,17 +717,16 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     }
 
     // free resources linked to the Player instance
-    this._destroyCanceller.cancel("API destroy");
+    this._destroyCanceller.cancel();
 
     this._priv_reloadingMetadata = {};
 
     // un-attach video element
     this.videoElement = null;
 
-    if (this._priv_workerData !== null) {
-      this._priv_workerData.worker.terminate();
-      this._priv_workerData.messageListeners.clear();
-      this._priv_workerData = null;
+    if (this._priv_worker !== null) {
+      this._priv_worker.terminate();
+      this._priv_worker = null;
     }
   }
 
@@ -856,9 +765,8 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       startAt = { position: reloadOpts.reloadAt.position };
     } else if (reloadOpts?.reloadAt?.relative !== undefined) {
       if (reloadPosition === undefined) {
-        log.warn(
-          "API",
-          "reload API > reloadAt.relative option given but we don't know the previous content's position",
+        throw new Error(
+          "Can't reload to a relative position when previous content was not loaded.",
         );
       } else {
         startAt = { position: reloadOpts.reloadAt.relative + reloadPosition };
@@ -900,11 +808,11 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     if (features.createDebugElement === null) {
       throw new Error("Feature `DEBUG_ELEMENT` not added to the RxPlayer");
     }
-    const canceller = new TaskCanceller("API debug element");
+    const canceller = new TaskCanceller();
     features.createDebugElement(element, this, canceller.signal);
     return {
       dispose() {
-        canceller.cancel("API debug dispose");
+        canceller.cancel();
       },
     };
   }
@@ -1014,6 +922,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       referenceDateTime,
       segmentLoader,
       serverSyncInfos,
+      mode,
       experimentalOptions,
       __priv_manifestUpdateUrl,
       __priv_patchLastSegmentInSidx,
@@ -1030,7 +939,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     const isDirectFile = transport === "directfile";
 
     /** Emit to stop the current content. */
-    const currentContentCanceller = new TaskCanceller("API current content");
+    const currentContentCanceller = new TaskCanceller();
 
     const videoElement = this.videoElement;
 
@@ -1125,84 +1034,49 @@ class Player extends EventEmitter<IPublicAPIEvent> {
         connectionTimeout: requestConfig.segment?.connectionTimeout,
       };
 
-      const transportOptions = {
-        lowLatencyMode,
-        checkMediaSegmentIntegrity,
-        checkManifestIntegrity,
-        referenceDateTime,
-        serverSyncInfos,
-        manifestLoader,
-        segmentLoader,
-        representationFilter: options.representationFilter,
-        __priv_manifestUpdateUrl,
-        __priv_patchLastSegmentInSidx,
-      };
-
-      if (!this._priv_shouldLoadMultithread(options)) {
-        if (features.monothread === null) {
+      const canRunInMultiThread =
+        features.multithread !== null &&
+        this._priv_worker !== null &&
+        this.videoElement.FORCED_MEDIA_SOURCE === undefined &&
+        transport === "dash" &&
+        MULTI_THREAD_UNSUPPORTED_LOAD_VIDEO_OPTIONS.every((option) =>
+          isNullOrUndefined(options[option]),
+        ) &&
+        typeof options.representationFilter !== "function";
+      if (mode === "main" || (mode === "auto" && !canRunInMultiThread)) {
+        if (features.mainThreadMediaSourceInit === null) {
           throw new Error(
             "Cannot load video, neither in a WebWorker nor with the " +
               "`MEDIA_SOURCE_MAIN` feature",
           );
         }
+        const transportFn = features.transports[transport];
+        if (typeof transportFn !== "function") {
+          // Stop previous content and reset its state
+          this.stop();
+          this._priv_currentError = null;
+          throw new Error(`transport "${transport}" not supported`);
+        }
 
-        // Small checks, log if some option seems wrong
-        if (
-          typeof transportOptions.representationFilter?.workerId === "string" &&
-          (isNullOrUndefined(transportOptions.representationFilter.fn) ||
-            isNullOrUndefined(transportOptions.representationFilter.eval))
-        ) {
-          log.warn(
-            "API",
-            "You only set a `workerId` for a `representationFilter` in monothreaded mode. Ignoring it...",
-          );
-        }
-        if (
-          typeof transportOptions.manifestLoader?.workerId === "string" &&
-          isNullOrUndefined(transportOptions.manifestLoader.fn)
-        ) {
-          log.warn(
-            "API",
-            "You only set a `workerId` for a `manifestLoader` in monothreaded mode. Ignoring it...",
-          );
-        }
-        if (
-          typeof transportOptions.segmentLoader?.workerId === "string" &&
-          isNullOrUndefined(transportOptions.segmentLoader.fn)
-        ) {
-          log.warn(
-            "API",
-            "You only set a `workerId` for a `segmentLoader` in monothreaded mode. Ignoring it...",
-          );
-        }
+        const representationFilter =
+          typeof options.representationFilter === "string"
+            ? createRepresentationFilterFromFnString(options.representationFilter)
+            : options.representationFilter;
 
         log.info("API", "Initializing MediaSource mode in the main thread");
-        const coreInterface = new features.monothread.coreInterface();
-        const coreInterfaceCallbacks = coreInterface.getCallbacks();
-        features.monothread.initializeCoreEntry(
-          coreInterfaceCallbacks.setCoreMessageReceiver,
-          coreInterfaceCallbacks.sendCoreMessage,
-          {
-            // No need for core-side plugins in monothread mode
-            representationFilters: new Map(),
-            segmentLoaders: new Map(),
-            manifestLoaders: new Map(),
-          },
-        );
-        coreInterface.sendMessage({
-          type: MainThreadMessageType.Init,
-          value: {
-            dashWasmUrl: undefined,
-            hasVideo: canHandleVideoTracks(this.videoElement),
-            logLevel: log.getLevel(),
-            logFormat: log.getFormat(),
-            sendBackLogs: false,
-            date: Date.now(),
-            timestamp: getMonotonicTimeStamp(),
-          },
+        const transportPipelines = transportFn({
+          lowLatencyMode,
+          checkMediaSegmentIntegrity,
+          checkManifestIntegrity,
+          manifestLoader,
+          referenceDateTime,
+          representationFilter,
+          segmentLoader,
+          serverSyncInfos,
+          __priv_manifestUpdateUrl,
+          __priv_patchLastSegmentInSidx,
         });
-        initializer = new features.monothread.init({
-          coreInterface,
+        initializer = new features.mainThreadMediaSourceInit({
           adaptiveOptions,
           autoPlay,
           bufferOptions,
@@ -1211,15 +1085,13 @@ class Player extends EventEmitter<IPublicAPIEvent> {
             experimentalOptions.enableRepresentationAvoidance,
           keySystems,
           lowLatencyMode,
-          transport,
-          transportOptions,
+          transport: transportPipelines,
           manifestRequestSettings,
           segmentRequestOptions,
           speed: this._priv_speed,
           startAt,
           textTrackOptions,
           url,
-          useMseInWorker: false,
         });
       } else {
         if (features.multithread === null) {
@@ -1227,62 +1099,28 @@ class Player extends EventEmitter<IPublicAPIEvent> {
             "Cannot load video in multithread mode: `MULTI_THREAD` " +
               "feature not imported.",
           );
-        } else if (this._priv_workerData === null) {
+        } else if (this._priv_worker === null) {
           throw new Error(
             "Cannot load video in multithread mode: `attachWorker` " +
               "method not called.",
           );
         }
-
-        // Small checks, log if some option seems wrong
-        if (
-          transportOptions.representationFilter !== undefined &&
-          !isNullOrUndefined(transportOptions.representationFilter.fn)
-        ) {
-          transportOptions.representationFilter.fn = undefined;
-          if (
-            isNullOrUndefined(transportOptions.representationFilter.workerId) &&
-            isNullOrUndefined(transportOptions.representationFilter.eval)
-          ) {
-            log.warn(
-              "API",
-              "You set a `representationFilter` function without a `workerId` while loading in multithread mode. That function cannot run in the worker, so it will be ignored.",
-            );
-          }
-        }
-        if (
-          transportOptions.manifestLoader !== undefined &&
-          !isNullOrUndefined(transportOptions.manifestLoader.fn)
-        ) {
-          transportOptions.manifestLoader.fn = undefined;
-          if (isNullOrUndefined(transportOptions.manifestLoader.workerId)) {
-            log.warn(
-              "API",
-              "You set a `manifestLoader` function without a `workerId` while loading in multithread mode. That function cannot run in the worker, so it will be ignored.",
-            );
-          }
-        }
-        if (
-          transportOptions.segmentLoader !== undefined &&
-          !isNullOrUndefined(transportOptions.segmentLoader.fn)
-        ) {
-          transportOptions.segmentLoader.fn = undefined;
-          if (isNullOrUndefined(transportOptions.segmentLoader.workerId)) {
-            log.warn(
-              "API",
-              "You set a `segmentLoader` function without a `workerId` while loading in multithread mode. That function cannot run in the worker, so it will be ignored.",
-            );
-          }
-        }
-
-        // `initialManifest` is not supported in multithread mode.
-        manifestRequestSettings.initialManifest = undefined;
+        assert(typeof options.representationFilter !== "function");
         useWorker = true;
         log.info("API", "Initializing MediaSource mode in a WebWorker");
+        const transportOptions = {
+          lowLatencyMode,
+          checkMediaSegmentIntegrity,
+          checkManifestIntegrity,
+          referenceDateTime,
+          serverSyncInfos,
+          manifestLoader: undefined,
+          segmentLoader: undefined,
+          representationFilter: options.representationFilter,
+          __priv_manifestUpdateUrl,
+          __priv_patchLastSegmentInSidx,
+        };
         initializer = new features.multithread.init({
-          coreInterface: new features.multithread.coreInterface(
-            this._priv_workerData.worker,
-          ),
           adaptiveOptions,
           autoPlay,
           bufferOptions,
@@ -1291,13 +1129,13 @@ class Player extends EventEmitter<IPublicAPIEvent> {
             experimentalOptions.enableRepresentationAvoidance,
           keySystems,
           lowLatencyMode,
-          transport,
           transportOptions,
           manifestRequestSettings,
           segmentRequestOptions,
           speed: this._priv_speed,
           startAt,
           textTrackOptions,
+          worker: this._priv_worker,
           url,
           useMseInWorker: hasMseInWorker,
         });
@@ -1328,7 +1166,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     }
 
     /** Global "playback observer" which will emit playback conditions */
-    const playbackObserver = new MediaElementPlaybackObserver({
+    const playbackObserver = new MediaElementPlaybackObserver(videoElement, {
       withMediaSource: !isDirectFile,
       lowLatencyMode,
     });
@@ -1339,8 +1177,8 @@ class Player extends EventEmitter<IPublicAPIEvent> {
      */
     playbackObserver.blockSeeking();
 
-    currentContentCanceller.signal.register((err) => {
-      playbackObserver.stop(err.reason);
+    currentContentCanceller.signal.register(() => {
+      playbackObserver.stop();
     });
 
     /** Future `this._priv_contentInfos` related to this content. */
@@ -1358,11 +1196,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       activeRepresentations: null,
       tracksStore: null,
       mediaElementTracksStore,
-      handledTrackTypes: {
-        audio: true,
-        video: canHandleVideoTracks(this.videoElement),
-        text: canHandleTextTracks(options),
-      },
       useWorker,
       segmentSinkMetricsCallback: null,
       fetchThumbnailDataCallback: null,
@@ -1456,8 +1289,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     //     content.
     this.stop();
 
-    playbackObserver.attachMediaElement(videoElement);
-
     // Update the RxPlayer's state at the right events
     const playerStateRef = constructPlayerStateReference(
       initializer,
@@ -1466,8 +1297,8 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       isDirectFile,
       currentContentCanceller.signal,
     );
-    currentContentCanceller.signal.register((err) => {
-      initializer.dispose(err.reason);
+    currentContentCanceller.signal.register(() => {
+      initializer.dispose();
     });
 
     /**
@@ -1512,7 +1343,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
      */
     const triggerPlayPauseEventsWhenReady = (willAutoPlay: boolean) => {
       if (playPauseEventsCanceller !== null) {
-        playPauseEventsCanceller.cancel("reset"); // cancel previous logic
+        playPauseEventsCanceller.cancel(); // cancel previous logic
         playPauseEventsCanceller = null;
       }
       playerStateRef.onUpdate(
@@ -1522,9 +1353,9 @@ class Player extends EventEmitter<IPublicAPIEvent> {
           }
           stopListeningToStateUpdates();
           if (playPauseEventsCanceller !== null) {
-            playPauseEventsCanceller.cancel("reset");
+            playPauseEventsCanceller.cancel();
           }
-          playPauseEventsCanceller = new TaskCanceller("API play/pause events");
+          playPauseEventsCanceller = new TaskCanceller();
           playPauseEventsCanceller.linkToSignal(currentContentCanceller.signal);
           if (willAutoPlay !== !videoElement.paused) {
             // paused status is not at the expected value on load: emit event
@@ -1575,11 +1406,11 @@ class Player extends EventEmitter<IPublicAPIEvent> {
 
         if (seekEventsCanceller !== null) {
           if (!isLoadedState(this.state)) {
-            seekEventsCanceller.cancel("Player State Update");
+            seekEventsCanceller.cancel();
             seekEventsCanceller = null;
           }
         } else if (isLoadedState(this.state)) {
-          seekEventsCanceller = new TaskCanceller("API seek events");
+          seekEventsCanceller = new TaskCanceller();
           seekEventsCanceller.linkToSignal(currentContentCanceller.signal);
           emitSeekEvents(
             playbackObserver,
@@ -2779,13 +2610,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     }
 
     if (this._priv_contentInfos.isDirectFile) {
-      if (this.videoElement === null) {
-        log.error("API", "getMinimumPosition() called on a disposed player");
-        return 0;
-      }
-      if (this.videoElement.seekable.length > 0) {
-        return this.videoElement.seekable.start(0);
-      }
       return 0;
     }
 
@@ -2832,14 +2656,8 @@ class Player extends EventEmitter<IPublicAPIEvent> {
 
     if (isDirectFile) {
       if (this.videoElement === null) {
-        log.error("API", "getMaximumPosition() called on a disposed player");
-        return null;
+        throw new Error("Disposed player");
       }
-
-      if (this.videoElement.seekable.length > 0) {
-        return this.videoElement.seekable.end(this.videoElement.seekable.length - 1);
-      }
-      // if for some reason seekable has no entry, fallback on duration
       return this.videoElement.duration;
     }
 
@@ -2988,7 +2806,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     const tracksStore = new TracksStore({
       preferTrickModeTracks: this._priv_preferTrickModeTracks,
       defaultAudioTrackSwitchingMode: contentInfos.defaultAudioTrackSwitchingMode,
-      handledTrackTypes: contentInfos.handledTrackTypes,
       onTracksNotPlayableForType: {
         audio: contentInfos.onAudioTracksNotPlayable,
         video: contentInfos.onVideoTracksNotPlayable,
@@ -3037,9 +2854,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
     contentInfos: IPublicApiContentInfos,
     updates: IPeriodsUpdateResult,
   ): void {
-    if (contentInfos.contentId !== this._priv_contentInfos?.contentId) {
-      return; // Event for another content
-    }
     if (this._priv_contentInfos === null || this._priv_contentInfos.manifest === null) {
       return;
     }
@@ -3221,7 +3035,7 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       "audioRepresentationChange",
       isNullOrUndefined(audioRepresentation)
         ? audioRepresentation
-        : toAudioRepresentation(audioRepresentation),
+        : toVideoRepresentation(audioRepresentation),
       cancelSignal,
     );
     const videoRepresentation = this.__priv_getCurrentRepresentations()?.video ?? null;
@@ -3550,22 +3364,6 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       if (startDate !== undefined) {
         positionData.wallClockTime = startDate + observation.position.getPolled();
       }
-
-      let directFileMaximumPosition;
-      if (this.videoElement.seekable.length > 0) {
-        directFileMaximumPosition = this.videoElement.seekable.end(
-          this.videoElement.seekable.length - 1,
-        );
-      }
-
-      if (directFileMaximumPosition !== undefined && !isNaN(directFileMaximumPosition)) {
-        positionData.maximumPosition = directFileMaximumPosition;
-        // infinity duration means the content is live
-        if (this.videoElement.duration === Infinity) {
-          positionData.liveGap =
-            directFileMaximumPosition - this.videoElement.currentTime;
-        }
-      }
     }
     this.trigger("positionUpdate", positionData);
   }
@@ -3758,15 +3556,12 @@ class Player extends EventEmitter<IPublicAPIEvent> {
    * to the content for which the error was received.
    */
   private _priv_onFatalError(err: unknown, contentInfos: IPublicApiContentInfos): void {
-    if (contentInfos.contentId !== this._priv_contentInfos?.contentId) {
-      return; // Event for another content
-    }
     const formattedError = formatError(err, {
       defaultCode: "NONE",
       defaultReason: "An unknown error stopped content playback.",
     });
     formattedError.fatal = true;
-    contentInfos.currentContentCanceller.cancel("fatal err");
+    contentInfos.currentContentCanceller.cancel();
     this._priv_cleanUpCurrentContentState();
     this._priv_currentError = formattedError;
     log.error("API", "The player stopped because of an error", formattedError);
@@ -3780,72 +3575,8 @@ class Player extends EventEmitter<IPublicAPIEvent> {
       this.trigger("error", formattedError);
     }
   }
-
-  /**
-   * Returns `true` if the content concerned by those options should load in
-   * multithread mode.
-   * Returns `false` if it should load in main thread.
-   * @param {Object} options - The `loadVideo` options for that content.
-   * @returns {boolean} - `true` if the content should be loaded in multithread
-   * mode.
-   */
-  private _priv_shouldLoadMultithread(options: IParsedLoadVideoOptions): boolean {
-    if (options.mode === "main") {
-      return false;
-    }
-    if (options.mode === "multithread") {
-      return true;
-    }
-    if (options.transport === "directfile") {
-      return false;
-    }
-
-    if (features.multithread === null || this._priv_workerData === null) {
-      // No possibility for multithread
-      return false;
-    }
-    if (!isNullOrUndefined(this.videoElement?.FORCED_MEDIA_SOURCE)) {
-      // Special case: Dummy Media Element only in main thread for now
-      // TODO: Make it work with multithread?
-      return false;
-    }
-    if (options.transport === "directfile") {
-      return false;
-    }
-    if (
-      features.monothread === null ||
-      typeof features.transports[options.transport] !== "function"
-    ) {
-      // We cannot play in monothread anyway, but we may be able to in
-      // multithread
-      return true;
-    }
-    if (
-      options.manifestLoader !== undefined &&
-      typeof options.manifestLoader.fn === "function" &&
-      isNullOrUndefined(options.manifestLoader.workerId)
-    ) {
-      return false;
-    }
-    if (
-      options.segmentLoader !== undefined &&
-      typeof options.segmentLoader.fn === "function" &&
-      isNullOrUndefined(options.segmentLoader.workerId)
-    ) {
-      return false;
-    }
-    if (
-      options.representationFilter !== undefined &&
-      typeof options.representationFilter.fn === "function" &&
-      isNullOrUndefined(options.representationFilter.workerId) &&
-      isNullOrUndefined(options.representationFilter.eval)
-    ) {
-      return false;
-    }
-    return true;
-  }
 }
-Player.version = /* PLAYER_VERSION */ "4.4.1";
+Player.version = /* PLAYER_VERSION */ "4.4.0";
 
 /** Every events sent by the RxPlayer's public API. */
 interface IPublicAPIEvent {
@@ -3940,8 +3671,6 @@ export interface IPublicApiContentInfos {
    * has no MediaElementTracksStore.
    */
   mediaElementTracksStore: IMediaElementTracksStore | null;
-  /** Track types currently handled by the player for the loaded content. */
-  handledTrackTypes: Record<ITrackType, boolean>;
   /**
    * If `true`, the RxPlayer's main logic is running in a WebWorker for this
    * content.
@@ -4005,41 +3734,6 @@ export interface IPublicApiContentInfos {
    * Note: If neither the audio nor the video tracks are playable, an error will be thrown regardless of this setting.
    */
   onVideoTracksNotPlayable: "continue" | "error";
-}
-
-/**
- * Object allowing communication with the Worker associated to an `RxPlayer`'s instance.
- */
-interface IWorkerInterface {
-  /**
-   * Allows to send a message to a Worker associated with an `RxPlayer` instance.
-   * It should be coupled with an `addMessageListener` done on the worker-side
-   * for the corresponding `messageName`.
-   * @param {string} messageName - Name for the associated event that has been
-   * listened to through an `addMessageListener` call on the worker-side.
-   * Can be any string.
-   * @param {Object} payload - Payload for that particular event.
-   */
-  sendMessage(messageName: string, payload: unknown): void;
-  /**
-   * Listen to events sent by the worker-side, so that if it decides to call
-   * sendMessage` there for that same `messageName`, you callback will be
-   * triggered.
-   * @param {string} messageName - Name for the event you want to listen to.
-   * @param {Function} callback - callback that will be triggered any time that
-   * event is received from the Worker-side with the sent payload as argument.
-   */
-  addMessageListener(messageName: string, callback: (x: unknown) => void): void;
-  /**
-   * Remove a callback previously registered through `addMessageListener` on this
-   * same interface.
-   * @param {string} messageName - Name for the event you want to unregister.
-   * @param {Function} callback - Callback you want to unregister for that
-   * event.
-   * Should be the exact same callback (same reference to it) than the one
-   * registered previously through `addMessageListener`.
-   */
-  removeMessageListener(messageName: string, callback: (x: unknown) => void): void;
 }
 
 export default Player;

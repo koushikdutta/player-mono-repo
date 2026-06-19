@@ -1,36 +1,43 @@
-import { describe, afterEach, it, expect, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import { describe, beforeEach, afterEach, it, expect, vi } from "vitest";
 import config from "../../../config";
-import log from "../../../log";
 import type {
   IAudioTrackSwitchingMode,
   IKeySystemOption,
   ILoadVideoOptions,
   IStartAtOption,
 } from "../../../public_types";
-import {
-  parseConstructorOptions,
-  parseLoadVideoOptions,
-  checkReloadOptions,
+import type {
+  parseConstructorOptions as IParseConstructorOptions,
+  parseLoadVideoOptions as IParseLoadVideoOptions,
+  checkReloadOptions as ICheckReloadOptions,
 } from "../option_utils";
 
-const mocks = vi.hoisted(() => {
-  return {
-    warnOnce: vi.fn(),
-  };
-});
-vi.mock("../../../utils/languages");
-vi.mock("../../../utils/warn_once", () => {
-  return { default: mocks.warnOnce };
-});
-const logWarn = vi.spyOn(log, "warn").mockImplementation(() => {
-  /* noop */
-});
+let warnOnceMock: MockInstance;
+let logWarnMock: MockInstance;
 
 describe("API - parseConstructorOptions", () => {
+  let parseConstructorOptions: typeof IParseConstructorOptions;
+  beforeEach(async () => {
+    warnOnceMock = vi.fn();
+    logWarnMock = vi.fn();
+    vi.doMock("../../../log", () => {
+      return {
+        default: {
+          warn: logWarnMock,
+        },
+      };
+    });
+    vi.doMock("../../../utils/languages");
+    vi.doMock("../../../utils/warn_once", () => {
+      return { default: warnOnceMock };
+    });
+    parseConstructorOptions = (await vi.importActual("../option_utils"))
+      .parseConstructorOptions as typeof IParseConstructorOptions;
+  });
+
   afterEach(() => {
     vi.resetModules();
-    logWarn.mockClear();
-    mocks.warnOnce.mockReset();
   });
 
   const videoElement = document.createElement("video");
@@ -248,10 +255,27 @@ describe("API - parseConstructorOptions", () => {
 });
 
 describe("API - parseLoadVideoOptions", () => {
+  let parseLoadVideoOptions: typeof IParseLoadVideoOptions;
+  beforeEach(async () => {
+    warnOnceMock = vi.fn();
+    logWarnMock = vi.fn();
+    vi.doMock("../../../log", () => {
+      return {
+        default: {
+          warn: logWarnMock,
+        },
+      };
+    });
+    vi.doMock("../../../utils/languages");
+    vi.doMock("../../../utils/warn_once", () => {
+      return { default: warnOnceMock };
+    });
+    parseLoadVideoOptions = (await vi.importActual("../option_utils"))
+      .parseLoadVideoOptions as typeof IParseLoadVideoOptions;
+  });
+
   afterEach(() => {
     vi.resetModules();
-    logWarn.mockClear();
-    mocks.warnOnce.mockReset();
   });
 
   const defaultLoadVideoOptions = {
@@ -376,7 +400,7 @@ describe("API - parseLoadVideoOptions", () => {
     });
   });
 
-  it("should set a default object if both a function Manifest loader and transport is given", () => {
+  it("should set a default object if both a Manifest loader and transport is given", () => {
     const manifestLoader = (): never => {
       throw new Error("Should not execute");
     };
@@ -389,50 +413,7 @@ describe("API - parseLoadVideoOptions", () => {
       ...defaultLoadVideoOptions,
       transport: "bar",
       lowLatencyMode: false,
-      manifestLoader: {
-        fn: manifestLoader,
-      },
-    });
-  });
-
-  it("should set a default object if both a Manifest loader with a `workerId` and transport is given", () => {
-    expect(
-      parseLoadVideoOptions({
-        transport: "bar",
-        manifestLoader: {
-          workerId: "Remain In Light",
-        },
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      transport: "bar",
-      lowLatencyMode: false,
-      manifestLoader: {
-        workerId: "Remain In Light",
-      },
-    });
-  });
-
-  it("should set a default object if both a Manifest loader with fn+`workerId` and transport is given", () => {
-    const manifestLoader = (): never => {
-      throw new Error("Should not execute");
-    };
-    expect(
-      parseLoadVideoOptions({
-        transport: "bar",
-        manifestLoader: {
-          fn: manifestLoader,
-          workerId: "Speaking in Tongues",
-        },
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      transport: "bar",
-      lowLatencyMode: false,
-      manifestLoader: {
-        fn: manifestLoader,
-        workerId: "Speaking in Tongues",
-      },
+      manifestLoader,
     });
   });
 
@@ -703,7 +684,7 @@ describe("API - parseLoadVideoOptions", () => {
   });
 
   it("should set an 'undefined' defaultAudioTrackSwitchingMode mode when the parameter is invalid or not specified", () => {
-    logWarn.mockReturnValue(undefined);
+    logWarnMock.mockReturnValue(undefined);
     expect(
       parseLoadVideoOptions({
         defaultAudioTrackSwitchingMode: "foo-bar" as unknown as IAudioTrackSwitchingMode,
@@ -716,8 +697,8 @@ describe("API - parseLoadVideoOptions", () => {
       transport: "bar",
       defaultAudioTrackSwitchingMode: undefined,
     });
-    expect(logWarn).toHaveBeenCalledTimes(1);
-    expect(logWarn).toHaveBeenCalledWith(
+    expect(logWarnMock).toHaveBeenCalledTimes(1);
+    expect(logWarnMock).toHaveBeenCalledWith(
       "API",
       "The `defaultAudioTrackSwitchingMode` loadVideo option must match one of " +
         `the following strategy name:
@@ -725,8 +706,8 @@ describe("API - parseLoadVideoOptions", () => {
 - \`direct\`
 - \`reload\``,
     );
-    logWarn.mockClear();
-    logWarn.mockReturnValue(undefined);
+    logWarnMock.mockReset();
+    logWarnMock.mockReturnValue(undefined);
 
     expect(
       parseLoadVideoOptions({
@@ -739,7 +720,7 @@ describe("API - parseLoadVideoOptions", () => {
       transport: "bar",
       defaultAudioTrackSwitchingMode: undefined,
     });
-    expect(logWarn).not.toHaveBeenCalled();
+    expect(logWarnMock).not.toHaveBeenCalled();
   });
 
   it("should authorize setting a valid onCodecSwitch option", () => {
@@ -771,7 +752,7 @@ describe("API - parseLoadVideoOptions", () => {
   });
 
   it("should set a 'continue' onCodecSwitch when the parameter is invalid or not specified", () => {
-    logWarn.mockReturnValue(undefined);
+    logWarnMock.mockReturnValue(undefined);
     expect(
       parseLoadVideoOptions({
         onCodecSwitch: "foo-bar" as unknown as "continue",
@@ -784,8 +765,8 @@ describe("API - parseLoadVideoOptions", () => {
       transport: "bar",
       onCodecSwitch: "continue",
     });
-    expect(logWarn).toHaveBeenCalledTimes(1);
-    expect(logWarn).toHaveBeenCalledWith(
+    expect(logWarnMock).toHaveBeenCalledTimes(1);
+    expect(logWarnMock).toHaveBeenCalledWith(
       "API",
       "The `onCodecSwitch` loadVideo option must match one " +
         `of the following string:
@@ -793,8 +774,8 @@ describe("API - parseLoadVideoOptions", () => {
 - \`reload\`
 If badly set, continue will be used as default`,
     );
-    logWarn.mockClear();
-    logWarn.mockReturnValue(undefined);
+    logWarnMock.mockReset();
+    logWarnMock.mockReturnValue(undefined);
 
     expect(
       parseLoadVideoOptions({
@@ -807,7 +788,7 @@ If badly set, continue will be used as default`,
       transport: "bar",
       onCodecSwitch: "continue",
     });
-    expect(logWarn).not.toHaveBeenCalled();
+    expect(logWarnMock).not.toHaveBeenCalled();
   });
 
   it("should authorize setting a valid enableFastSwitching option", () => {
@@ -947,7 +928,7 @@ If badly set, continue will be used as default`,
     });
   });
 
-  it("should authorize setting a function `segmentLoader` option", () => {
+  it("should authorize setting a `segmentLoader` option", () => {
     const func = vi.fn();
     expect(
       parseLoadVideoOptions({
@@ -960,114 +941,7 @@ If badly set, continue will be used as default`,
       url: "foo",
       transport: "bar",
       lowLatencyMode: false,
-      segmentLoader: {
-        fn: func,
-      },
-    });
-  });
-
-  it("should authorize setting a `segmentLoader` option with a workerId", () => {
-    expect(
-      parseLoadVideoOptions({
-        segmentLoader: {
-          workerId: "To Be Kind",
-        },
-        url: "foo",
-        transport: "bar",
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      url: "foo",
-      transport: "bar",
-      lowLatencyMode: false,
-      segmentLoader: {
-        workerId: "To Be Kind",
-      },
-    });
-  });
-
-  it("should authorize setting a `segmentLoader` option with both a workerId and fn", () => {
-    const func = vi.fn();
-    expect(
-      parseLoadVideoOptions({
-        segmentLoader: {
-          fn: func,
-          workerId: "The Seer",
-        },
-        url: "foo",
-        transport: "bar",
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      url: "foo",
-      transport: "bar",
-      lowLatencyMode: false,
-      segmentLoader: {
-        fn: func,
-        workerId: "The Seer",
-      },
-    });
-  });
-
-  it("should authorize setting a function `representationFilter` option", () => {
-    const func = vi.fn();
-    expect(
-      parseLoadVideoOptions({
-        representationFilter: func,
-        url: "foo",
-        transport: "bar",
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      url: "foo",
-      transport: "bar",
-      lowLatencyMode: false,
-      representationFilter: {
-        fn: func,
-      },
-    });
-  });
-
-  it("should authorize setting a `representationFilter` option with a workerId", () => {
-    expect(
-      parseLoadVideoOptions({
-        representationFilter: {
-          workerId: "Dummy",
-        },
-        url: "foo",
-        transport: "bar",
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      url: "foo",
-      transport: "bar",
-      lowLatencyMode: false,
-      representationFilter: {
-        workerId: "Dummy",
-      },
-    });
-  });
-
-  it("should authorize setting a `representationFilter` option with both a workerId and fn", () => {
-    const func = vi.fn();
-    expect(
-      parseLoadVideoOptions({
-        representationFilter: {
-          fn: func,
-          workerId: "Third",
-        },
-        url: "foo",
-        transport: "bar",
-      }),
-    ).toEqual({
-      ...defaultLoadVideoOptions,
-      url: "foo",
-      transport: "bar",
-      lowLatencyMode: false,
-      representationFilter: {
-        fn: func,
-        workerId: "Third",
-      },
+      segmentLoader: func,
     });
   });
 
@@ -1173,7 +1047,7 @@ If badly set, continue will be used as default`,
   });
 
   it("should warn when setting a textTrackElement with a `native` textTrackMode", () => {
-    logWarn.mockReturnValue(undefined);
+    logWarnMock.mockReturnValue(undefined);
     const textTrackElement = document.createElement("div");
 
     parseLoadVideoOptions({
@@ -1181,7 +1055,7 @@ If badly set, continue will be used as default`,
       url: "foo",
       transport: "bar",
     });
-    expect(logWarn).not.toHaveBeenCalled();
+    expect(logWarnMock).not.toHaveBeenCalled();
 
     expect(
       parseLoadVideoOptions({
@@ -1197,8 +1071,8 @@ If badly set, continue will be used as default`,
       textTrackMode: "native",
     });
 
-    expect(logWarn).toHaveBeenCalledTimes(1);
-    expect(logWarn).toHaveBeenCalledWith(
+    expect(logWarnMock).toHaveBeenCalledTimes(1);
+    expect(logWarnMock).toHaveBeenCalledWith(
       "API",
       "You have set a textTrackElement " +
         'without being in an "html" textTrackMode. It will be ignored.',
@@ -1207,6 +1081,11 @@ If badly set, continue will be used as default`,
 });
 
 describe("API - checkReloadOptions", () => {
+  let checkReloadOptions: typeof ICheckReloadOptions;
+  beforeEach(async () => {
+    checkReloadOptions = (await vi.importActual("../option_utils"))
+      .checkReloadOptions as typeof ICheckReloadOptions;
+  });
   it("Should valid undefined options", () => {
     const options = undefined;
     expect(() => checkReloadOptions(options)).not.toThrow();

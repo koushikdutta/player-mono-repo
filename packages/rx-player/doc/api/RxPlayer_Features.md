@@ -77,14 +77,14 @@ Here is the anotated exhaustive list (notes are at the bottom of the table):
 **Notes**:
 
 **[1]**: In cases where both the `DASH` and `DASH_WASM` features are added (which are both
-parsers for DASH contents), the RxPlayer will use the WebAssembly parser by default
-(provided by `DASH_WASM`) and fall back to the JavaScript parser (provided by `DASH`) when
-it cannot use it.
+parsers for DASH contents), the RxPlayer will default using the WebAssembly parser
+(provided by `DASH_WASM`) and fallback on the JavaScript parser (provided by `DASH`) when
+it cannot do so.
 
 **[2]**: Both the `DASH` and `DASH_WASM` features only concern DASH contents loaded in
 main thread. If you just want to load DASH content in
-[`"multithread"` mode](../Getting_Started/MultiThreading.md), you don't need any of those
-features, but the `MULTI_THREAD` feature instead.
+[`"multithread"` mode](../api/Miscellaneous/MultiThreading.md), you don't need any of
+those features, but the `MULTI_THREAD` feature instead.
 
 **[3]**: The `"native"` and `"html"` `textTrackMode` are options set when loading a new
 content through the [`loadVideo` method](../api/Loading_a_Content.md). To help you choose
@@ -108,7 +108,7 @@ between those two:
 They are already implicitly imported when adding any of the corresponding text parsers.
 
 **[7]**: The `MULTI_THREAD` feature has its own setup, detailed in the
-[corresponding documentation page](../Getting_Started/MultiThreading.md).
+[corresponding documentation page](../api/Miscellaneous/MultiThreading.md).
 
 ---
 
@@ -125,7 +125,7 @@ import { DASH, NATIVE_VTT_PARSER } from "rx-player/features";
 RxPlayer.addFeatures([DASH, NATIVE_VTT_PARSER]);
 ```
 
-## possibly-encrypted DASH contents with HTML webVTT and TTML subtitles
+## possibly-encrypted DASH contents with HMTL webVTT and TTML subtitles
 
 ```js
 import RxPlayer from "rx-player/minimal";

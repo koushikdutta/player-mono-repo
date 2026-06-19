@@ -50,22 +50,20 @@ export default async function renderThumbnail(
   }
 
   const { thumbnailRequestsInfo, currentContentCanceller } = contentInfos;
-  const canceller = new TaskCanceller("Render Thumbnail");
+  const canceller = new TaskCanceller();
   const unlinkCanceller = canceller.linkToSignal(currentContentCanceller.signal);
 
   let imageUrl: string | undefined;
 
   const olderTaskSameContainer = thumbnailRequestsInfo.pendingRequests.get(container);
-  olderTaskSameContainer?.cancel("new thumbnail has same container");
+  olderTaskSameContainer?.cancel();
 
   thumbnailRequestsInfo.pendingRequests.set(container, canceller);
 
   const onFinished = () => {
     unlinkCanceller();
-    canceller.cancel("thumbnail request finished");
-    if (thumbnailRequestsInfo.pendingRequests.get(container) === canceller) {
-      thumbnailRequestsInfo.pendingRequests.delete(container);
-    }
+    canceller.cancel();
+    thumbnailRequestsInfo.pendingRequests.delete(container);
 
     // Let's revoke the URL after a round-trip to the event loop just in case
     // to prevent revoking before the browser use it.
@@ -210,20 +208,15 @@ export default async function renderThumbnail(
       };
     });
   } catch (srcError) {
+    if (options.keepPreviousThumbnailOnError !== true) {
+      clearPreviousThumbnails();
+    }
     if (srcError !== null && srcError === canceller.signal.cancellationError) {
-      onFinished();
       const error = new ThumbnailRenderingError(
         "ABORTED",
         "Thumbnail rendering has been aborted",
       );
       throw error;
-    }
-    if (options.keepPreviousThumbnailOnError !== true) {
-      clearPreviousThumbnails();
-    }
-    if (srcError instanceof ThumbnailRenderingError) {
-      onFinished();
-      throw srcError;
     }
     const formattedErr = formatError(srcError, {
       defaultCode: "NONE",

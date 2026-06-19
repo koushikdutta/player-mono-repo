@@ -254,10 +254,10 @@ export default class AudioVideoSegmentSink extends SegmentSink {
   }
 
   /** @see SegmentSink */
-  public dispose(reason: string | undefined): void {
+  public dispose(): void {
     try {
       log.debug("Stream", "Calling `dispose` on the SourceBufferInterface");
-      this._sourceBuffer.dispose(reason);
+      this._sourceBuffer.dispose();
     } catch (e) {
       log.debug(
         "Stream",
@@ -349,7 +349,6 @@ export default class AudioVideoSegmentSink extends SegmentSink {
  */
 function assertDataIsBufferSource(data: unknown): asserts data is BufferSource {
   if (
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
     (__ENVIRONMENT__.CURRENT_ENV as number) === (__ENVIRONMENT__.PRODUCTION as number)
   ) {
     return;

@@ -1,6 +1,6 @@
 import { describe, beforeEach, afterEach, it, expect } from "vitest";
 import RxPlayer from "../../../dist/es2017";
-import { streamEventsInfos } from "../../contents/static/DASH_static_SegmentTimeline";
+import { streamEventsInfos } from "../../contents/DASH_static_SegmentTimeline";
 import sleep from "../../utils/sleep.js";
 import {
   /* waitForPlayerState, */ waitForLoadedStateAfterLoadVideo,
@@ -585,7 +585,7 @@ describe("DASH Stream events", function () {
         expect(streamEventsReceived).to.have.lengthOf(2);
       },
     );
-  }, 20000);
+  }, 15000);
 
   it("should receive multiple events when loading in a position with multiple events", async function () {
     const streamEventsReceived = [];

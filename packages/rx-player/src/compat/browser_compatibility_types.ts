@@ -479,11 +479,4 @@ export type {
   ICompatVTTCue,
   ICompatVTTCueConstructor,
 };
-
-/** Various globals in an object so they are easier to mock. */
-const BROWSER_GLOBALS = {
-  MediaSource_,
-  isManagedMediaSource,
-  READY_STATES,
-};
-export default BROWSER_GLOBALS;
+export { MediaSource_, isManagedMediaSource, READY_STATES };
