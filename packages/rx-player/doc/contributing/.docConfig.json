@@ -1,0 +1,16 @@
+{
+  "pages": [
+    {
+      "path": "./CONTRIBUTING.md",
+      "displayName": "Overview"
+    },
+    {
+      "path": "./FILES.md",
+      "displayName": "File architecture"
+    },
+    {
+      "path": "./releases.md",
+      "displayName": "Releases"
+    }
+  ]
+}

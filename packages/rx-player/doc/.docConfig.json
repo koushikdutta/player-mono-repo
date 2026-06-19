@@ -1,0 +1,50 @@
+{
+  "logo": {
+    "srcPath": "./static/img/logo.png",
+    "link": "https://github.com/canalplus/rx-player"
+  },
+  "favicon": {
+    "srcPath": "./static/img/favicon.png"
+  },
+  "linksLeft": [
+    {
+      "type": "local-doc",
+      "path": "./Getting_Started",
+      "displayName": "Getting Started"
+    },
+    {
+      "type": "local-doc",
+      "path": "./api",
+      "displayName": "API"
+    },
+    {
+      "type": "local-doc",
+      "path": "./reference",
+      "displayName": "Reference"
+    },
+    {
+      "type": "search"
+    }
+  ],
+  "linksRight": [
+    {
+      "type": "link",
+      "link": "https://developers.canal-plus.com/rx-player/",
+      "displayName": "Demo"
+    },
+    {
+      "type": "local-doc",
+      "path": "./contributing",
+      "displayName": "Contributing"
+    },
+    {
+      "type": "github-link",
+      "link": "https://github.com/canalplus/rx-player"
+    },
+    {
+      "type": "version",
+      "link": "https://developers.canal-plus.com/rx-player/documentation_pages_by_version.html"
+    }
+  ],
+  "siteMapRoot": "https://developers.canal-plus.com/rx-player/doc/"
+}
