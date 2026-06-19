@@ -1,0 +1,20 @@
+{
+  "name": "video-players-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Monorepo for hls.js and rx-player with preserved upstream git history",
+  "workspaces": [
+    "packages/hls.js",
+    "packages/rx-player"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "build:hls.js": "npm run build --workspace=packages/hls.js",
+    "build:rx-player": "npm run build --workspace=packages/rx-player",
+    "test": "npm run test --workspaces --if-present",
+    "clean": "npm run clean --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
